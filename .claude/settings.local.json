@@ -1,0 +1,43 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(bash -c 'p=3000; while \\(echo > /dev/tcp/127.0.0.1/$p\\) 2>/dev/null; do p=$\\(\\(p+1\\)\\); done; echo $p')",
+      "Bash(wsl --help)",
+      "Bash(bash *)",
+      "Bash(chmod +x *)",
+      "Bash(cmd.exe *)",
+      "Bash(pip install *)",
+      "Bash(python3 -m playwright install chromium --quiet)",
+      "Bash(pip3 install *)",
+      "Bash(python3 -m playwright install chromium)",
+      "Bash(npx --version)",
+      "Bash(npx --yes playwright screenshot http://localhost:3001 /tmp/retirement_app.png --wait-for-timeout 5000)",
+      "Bash(python3 -m ensurepip --upgrade)",
+      "Bash(python3 -m pip install playwright -q)",
+      "Bash(curl -sS https://bootstrap.pypa.io/get-pip.py)",
+      "Bash(python3)",
+      "Bash(python3 - --break-system-packages -q)",
+      "Bash(python3 -m pip install playwright --break-system-packages -q)",
+      "Bash(python3 -m playwright install-deps chromium)",
+      "Bash(sudo apt-get *)",
+      "Bash(curl -s http://localhost:3001)",
+      "Bash(powershell.exe *)",
+      "Bash(awk '{print $1}')",
+      "Bash(node -e ' *)",
+      "Bash(python3 -c \"import json,sys; d=json.load\\(sys.stdin\\); print\\('RHF version:', d['version']\\)\")",
+      "Bash(PORT=3001 npm run dev)",
+      "Bash(echo \"PID: $!\")",
+      "Bash(npm run *)",
+      "Bash(echo \"Started PID $!\")",
+      "Bash(curl -s -o /dev/null -w \"%{http_code}\" http://localhost:3000)",
+      "Read(//home/kwangcm/.agents/skills/webapp-testing/**)",
+      "Bash(python scripts/with_server.py --help)",
+      "Bash(python3 /home/kwangcm/.claude/skills/webapp-testing/scripts/with_server.py --help)",
+      "Bash(python3 *)",
+      "Bash(ldconfig -p)",
+      "Bash(apt-get download *)",
+      "Bash(apt list *)",
+      "Bash(dpkg -l)"
+    ]
+  }
+}
