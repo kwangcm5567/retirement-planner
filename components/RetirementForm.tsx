@@ -22,6 +22,7 @@ const baseSchema = z.object({
   portfolioOptions: z.coerce.number().min(0).max(100).default(0),
   portfolioFunds: z.coerce.number().min(0).max(100).default(0),
   portfolioCash: z.coerce.number().min(0).max(100).default(0),
+  isForeigner: z.boolean().default(false),
 }).refine((d) => d.retirementAge > d.currentAge, {
   message: "退休年龄必须大于当前年龄",
   path: ["retirementAge"],
@@ -79,6 +80,7 @@ export default function RetirementForm({ onSubmit }: Props) {
   // "maximize": system finds max income given salary
   // "target": user specifies desired income and system checks feasibility
   const [mode, setMode] = useState<"maximize" | "target">("maximize");
+  const [isForeigner, setIsForeigner] = useState(false);
 
   // Load saved data from localStorage
   function getSavedDefaults(): Partial<FormRaw> {
@@ -142,6 +144,7 @@ export default function RetirementForm({ onSubmit }: Props) {
         monthlySalary: raw.monthlySalary ?? 0,
         propertyValue: raw.propertyValue || undefined,
         propertyLoan: raw.propertyLoan || undefined,
+        isForeigner,
         portfolio: {
           stocks: raw.portfolioStocks ?? 0,
           options: raw.portfolioOptions ?? 0,
@@ -292,6 +295,33 @@ export default function RetirementForm({ onSubmit }: Props) {
           {!portfolioOk && " — 系统将自动归一化"}
         </div>
       )}
+
+      {/* ── Residency status (affects SRS limit) ── */}
+      <SectionHeader>身份状态（影响 SRS 上限）</SectionHeader>
+      <div className="flex rounded-xl overflow-hidden border border-slate-700">
+        <button
+          type="button"
+          onClick={() => setIsForeigner(false)}
+          className={`flex-1 py-2 text-xs font-semibold transition ${
+            !isForeigner
+              ? "bg-blue-600 text-white"
+              : "bg-slate-800 text-slate-400 hover:text-white"
+          }`}
+        >
+          公民 / PR（SRS $15,300/yr）
+        </button>
+        <button
+          type="button"
+          onClick={() => setIsForeigner(true)}
+          className={`flex-1 py-2 text-xs font-semibold transition ${
+            isForeigner
+              ? "bg-blue-600 text-white"
+              : "bg-slate-800 text-slate-400 hover:text-white"
+          }`}
+        >
+          外籍人士（SRS $35,700/yr）
+        </button>
+      </div>
 
       <button
         type="submit"

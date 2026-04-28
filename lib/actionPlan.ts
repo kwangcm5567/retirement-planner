@@ -24,8 +24,9 @@ export interface MonthlyActionPlan {
   nextMilestone: { label: string; amount: number; remaining: number; monthsAway: number } | null;
 }
 
-// Rough share prices for display (not real-time — just for illustration)
-// Ireland-domiciled ETFs priced in USD via IBKR; SG stocks in SGD
+// Reference prices for approximate share count display ONLY — NOT real-time.
+// These are illustrative snapshots and will drift from market prices.
+// Always verify current price in your brokerage before placing orders.
 const ROUGH_PRICES: Record<string, number> = {
   // Ireland-domiciled ETFs (Singapore-tax-efficient via IBKR)
   CSPX: 580, VWRA: 115, IWDA: 95, EIMI: 38, IGLO: 25,

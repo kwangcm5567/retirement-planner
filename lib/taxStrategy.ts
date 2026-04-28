@@ -1,6 +1,7 @@
 // Singapore tax-advantaged account strategy
 // Priority: CPF Medisave top-up → CPF SA (RSTU) → SRS → Taxable brokerage
 import { fmt } from "./retirement";
+import { getCPFRates, OW_CEILING_MONTHLY } from "./cpf";
 
 export interface AccountAllocation {
   name: string;
@@ -25,10 +26,10 @@ export interface TaxStrategy {
 
 // 2025 Singapore limits
 const LIMITS_2025 = {
-  srs_citizen: 15300,    // Citizens & PRs
-  srs_foreigner: 35700,  // Foreigners
-  rstu_self: 8000,       // CPF SA top-up (RSTU) tax relief cap — self
-  medisave_relief: 2730, // Medisave top-up tax relief cap
+  srs_citizen:    15300,  // Citizens & PRs
+  srs_foreigner:  35700,  // Foreigners
+  rstu_self:       8000,  // CPF SA top-up (RSTU) tax relief cap — self
+  medisave_relief: 2730,  // Medisave top-up tax relief cap
 };
 
 // Singapore resident income tax (chargeable income, YA 2025)
@@ -56,13 +57,14 @@ function earnedIncomeRelief(age: number): number {
 export function buildTaxStrategy(
   monthlySalary: number,
   monthlySavingsNeeded: number,
-  age = 35
+  age = 35,
+  isForeigner = false
 ): TaxStrategy {
   const annualSalary = monthlySalary * 12;
 
-  // CPF employee contribution (20% for age ≤55, capped at OW ceiling $7,400)
-  const cpfEmployeeRate = age <= 55 ? 0.20 : age <= 60 ? 0.13 : age <= 65 ? 0.075 : 0.05;
-  const cpfMonthly = Math.round(Math.min(monthlySalary, 7400) * cpfEmployeeRate);
+  // Use getCPFRates from cpf.ts — single source of truth, avoids rate duplication
+  const cpfRates = getCPFRates(age);
+  const cpfMonthly = Math.round(Math.min(monthlySalary, OW_CEILING_MONTHLY) * cpfRates.employee);
   const annualCPF = cpfMonthly * 12;
 
   // Chargeable income = gross - CPF employee - earned income relief
@@ -103,10 +105,16 @@ export function buildTaxStrategy(
   }
 
   // 3. SRS — dollar-for-dollar tax deduction, 50% withdrawal concession
-  const srsLimit = annualSalary > 0 ? LIMITS_2025.srs_citizen : 0;
+  // Limit differs for citizens/PRs ($15,300) vs foreigners ($35,700)
+  const srsLimit = annualSalary > 0
+    ? (isForeigner ? LIMITS_2025.srs_foreigner : LIMITS_2025.srs_citizen)
+    : 0;
   const srsMonthly = Math.min(remaining, srsLimit / 12);
   if (remaining > 0 && srsLimit > 0) {
     const annualSrsTax = Math.round(srsMonthly * 12 * bracket.rate * 0.5);
+    const limitLabel = isForeigner
+      ? `外籍人士年限 $${LIMITS_2025.srs_foreigner.toLocaleString()}`
+      : `公民/PR 年限 $${LIMITS_2025.srs_citizen.toLocaleString()}`;
     accounts.push({
       name: "SRS（补充退休计划）",
       type: "srs",
@@ -114,7 +122,7 @@ export function buildTaxStrategy(
       annualLimit: srsLimit,
       taxBenefit: `存入金额全额抵税，每存 $1 当年节税 $${bracket.rate.toFixed(2)}；退休后提取仅 50% 计入应税收入，等效税率减半。年省税估算 $${annualSrsTax.toLocaleString()}`,
       bestAssets: "VT / CSPX / STI ETF / SG REITs / 债券基金（在 SRS 内持有高成长资产，免税复利）",
-      note: `公民/PR 年限 $${LIMITS_2025.srs_citizen.toLocaleString()}，外籍人士 $${LIMITS_2025.srs_foreigner.toLocaleString()}。62 岁（法定退休年龄）前提取须缴 5% 罚款+全额纳税。提前规划好投资期限`,
+      note: `${limitLabel}，外籍人士上限更高。62 岁（法定退休年龄）前提取须缴 5% 罚款+全额纳税。提前规划好投资期限`,
     });
     remaining -= srsMonthly;
   }
@@ -145,7 +153,7 @@ export function buildTaxStrategy(
   const priority = [
     "① CPF Medisave 充值至 BHS — 医疗保障 + 4% 利率 + 最多 $2,730 税务减免",
     `② CPF SA 充值（RSTU）最多 $${LIMITS_2025.rstu_self.toLocaleString()} — 4% 保证回报 + 税务减免，适合保守底仓`,
-    `③ SRS 存满 $${LIMITS_2025.srs_citizen.toLocaleString()} — 全额抵税，退休提取仅 50% 应税，是最灵活的税务优化工具`,
+    `③ SRS 存满 $${(isForeigner ? LIMITS_2025.srs_foreigner : LIMITS_2025.srs_citizen).toLocaleString()} — 全额抵税，退休提取仅 50% 应税，是最灵活的税务优化工具`,
     "④ 剩余资金 → 普通经纪账户，新加坡无 CGT，优选爱尔兰 ETF（CSPX/VWRA）规避美国预扣税",
   ];
 

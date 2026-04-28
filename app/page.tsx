@@ -28,6 +28,7 @@ import { buildSWRSensitivity } from "@/lib/swr";
 import { buildActionPlan } from "@/lib/actionPlan";
 import { buildRebalanceReport } from "@/lib/rebalance";
 import { toRealValue } from "@/lib/inflation";
+import { calculateCPFMonthly } from "@/lib/cpf";
 import CPFPanel from "@/components/CPFPanel";
 import ProgressPanel from "@/components/ProgressPanel";
 import type { PathKey } from "@/lib/retirement";
@@ -99,7 +100,8 @@ export default function Home() {
       if (mode === "maximize") {
         const achievableResult = calculateAchievable(
           inputs.currentAge, inputs.retirementAge,
-          inputs.currentAssets, inputs.monthlySalary, inputs.portfolio
+          inputs.currentAssets, inputs.monthlySalary, inputs.portfolio,
+          inputs.propertyValue, inputs.propertyLoan
         );
         setState({ mode, inputs, targetResult: null, achievableResult });
       } else {
@@ -177,7 +179,10 @@ export default function Home() {
 
   const taxStrategy = useMemo(() => {
     if (!state?.inputs || !recommendedPath) return null;
-    return buildTaxStrategy(state.inputs.monthlySalary, monthlySavings, state.inputs.currentAge);
+    return buildTaxStrategy(
+      state.inputs.monthlySalary, monthlySavings,
+      state.inputs.currentAge, state.inputs.isForeigner ?? false
+    );
   }, [state, recommendedPath, monthlySavings]);
 
   const milestones = useMemo(() => {
@@ -207,15 +212,26 @@ export default function Home() {
 
   const whatIfBase = useMemo(() => {
     if (!state?.inputs || !recommendedPath) return null;
+    // Savings rate must be relative to take-home (after CPF), consistent with whatIf.ts
+    const takeHome = state.inputs.monthlySalary > 0
+      ? calculateCPFMonthly(state.inputs.currentAge, state.inputs.monthlySalary).takeHome
+      : 1;
+    const savingsRate = state.mode === "maximize"
+      ? state.achievableResult!.sweet.savingsRate
+      : monthlySavings / Math.max(takeHome, 1);
+    const targetMonthlyIncome = state.mode === "maximize"
+      ? state.achievableResult!.sweet.path.monthlyPassiveIncome
+      : state.inputs.monthlyPassiveIncome;
     return {
       label: "当前方案",
       currentAge: state.inputs.currentAge,
       retirementAge: state.inputs.retirementAge,
       currentAssets: state.inputs.currentAssets,
       monthlySalary: state.inputs.monthlySalary,
-      savingsRate: state.mode === "maximize" ? state.achievableResult!.sweet.savingsRate : monthlySavings / Math.max(state.inputs.monthlySalary, 1),
+      savingsRate,
       annualReturn: recommendedPath.annualReturn,
       swr: 0.04,
+      targetMonthlyIncome,
     };
   }, [state, recommendedPath, monthlySavings]);
 

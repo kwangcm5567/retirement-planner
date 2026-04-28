@@ -1,4 +1,8 @@
 // Rebalance calendar: compare current vs target allocation, generate buy/sell orders
+//
+// NOTE: Current portfolio is expressed as broad category percentages (stocks/funds/cash/options),
+// not individual ticker positions. Drift scores and action amounts are approximations based on
+// spreading each category evenly across holdings of that type. Use as a directional guide only.
 import { STOCK_TIERS } from "./stocks";
 import { PathKey } from "./retirement";
 

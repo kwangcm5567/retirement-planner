@@ -166,9 +166,7 @@ export function runMonteCarlo(params: MonteCarloParams): MonteCarloResult {
   const mu = Math.log(1 + annualReturn) - 0.5 * annualVolatility ** 2;
   const sigma = annualVolatility;
 
-  // Store final values and yearly snapshots
   const finals: number[] = [];
-  // Sparse yearly tracking (track all sims is too heavy — use reservoir for percentiles)
   const yearlyBuckets: number[][] = Array.from({ length: years + 1 }, () => []);
 
   for (let sim = 0; sim < simCount; sim++) {
@@ -178,8 +176,19 @@ export function runMonteCarlo(params: MonteCarloParams): MonteCarloResult {
       // Annual return sampled from log-normal
       const z = boxMuller(rand);
       const annReturn = Math.exp(mu + sigma * z) - 1;
-      // Grow portfolio + contributions
-      portfolio = portfolio * (1 + annReturn) + monthlyContribution * 12;
+
+      // Grow existing portfolio by annual return
+      portfolio *= (1 + annReturn);
+
+      // Monthly contributions compound throughout the year using exact FV-of-annuity formula.
+      // Monthly rate derived from annual: r = (1+annReturn)^(1/12) - 1
+      // FV of 12 end-of-month contributions = C * ((1+r)^12 - 1) / r = C * annReturn / r
+      const mr = Math.pow(1 + annReturn, 1 / 12) - 1;
+      const contribFV = mr > 1e-10
+        ? monthlyContribution * annReturn / mr
+        : monthlyContribution * 12;
+
+      portfolio += contribFV;
       portfolio = Math.max(portfolio, 0);
       yearlyBuckets[y].push(portfolio);
     }

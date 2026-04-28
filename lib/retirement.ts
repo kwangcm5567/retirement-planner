@@ -1,3 +1,6 @@
+import { calculateCPFMonthly } from "./cpf";
+import { inflationAdjustedIncome } from "./inflation";
+
 export const PATHS = [
   {
     key: "conservative",
@@ -65,6 +68,7 @@ export interface RetirementInputs {
   portfolio: Portfolio;        // all-zero = not provided
   propertyValue?: number;      // current market value of property (optional)
   propertyLoan?: number;       // outstanding mortgage balance (optional)
+  isForeigner?: boolean;       // affects SRS contribution limit
 }
 
 // ─── Salary analysis ──────────────────────────────────────────────────────────
@@ -79,8 +83,10 @@ export type SalaryVerdict =
   | "free";
 
 export interface SalaryBreakdown {
-  savingsRate: number;      // 0–1
-  monthlyLeftover: number;
+  // savingsRate is relative to take-home pay (after CPF employee deduction)
+  savingsRate: number;
+  monthlyLeftover: number;  // take-home - monthlySavingsNeeded
+  takeHome: number;         // gross salary minus employee CPF contribution
   verdict: SalaryVerdict;
 }
 
@@ -98,16 +104,21 @@ export function getSalaryMeta(v: SalaryVerdict) {
   return verdictMeta[v];
 }
 
+// Savings rate and leftover are computed against take-home (after CPF), not gross salary.
+// This reflects what the user actually has available to invest each month.
 function calcSalaryBreakdown(
   monthlySavingsNeeded: number,
-  monthlySalary: number
+  monthlySalary: number,
+  age: number
 ): SalaryBreakdown | undefined {
   if (monthlySalary <= 0) return undefined;
+  const { takeHome } = calculateCPFMonthly(age, monthlySalary);
+
   if (monthlySavingsNeeded === 0) {
-    return { savingsRate: 0, monthlyLeftover: monthlySalary, verdict: "free" };
+    return { savingsRate: 0, monthlyLeftover: takeHome, takeHome, verdict: "free" };
   }
-  const savingsRate = monthlySavingsNeeded / monthlySalary;
-  const monthlyLeftover = monthlySalary - monthlySavingsNeeded;
+  const savingsRate = monthlySavingsNeeded / takeHome;
+  const monthlyLeftover = takeHome - monthlySavingsNeeded;
   let verdict: SalaryVerdict;
   if (savingsRate > 1) verdict = "impossible";
   else if (savingsRate > 0.8) verdict = "extreme";
@@ -115,7 +126,7 @@ function calcSalaryBreakdown(
   else if (savingsRate > 0.4) verdict = "hard";
   else if (savingsRate > 0.2) verdict = "manageable";
   else verdict = "easy";
-  return { savingsRate, monthlyLeftover, verdict };
+  return { savingsRate, monthlyLeftover, takeHome, verdict };
 }
 
 // ─── Portfolio assessment ─────────────────────────────────────────────────────
@@ -233,11 +244,12 @@ export interface PathResult {
 }
 
 export interface RetirementResult {
-  targetNestEgg: number;
+  targetNestEgg: number;      // inflation-adjusted nominal amount needed at retirement
   yearsToRetirement: number;
   paths: PathResult[];
   portfolioAssessment?: PortfolioAssessment;
   recommendedPathKey?: PathKey;
+  propertyEquity: number;     // net property equity factored into calculation
 }
 
 // ─── Math helpers ─────────────────────────────────────────────────────────────
@@ -277,12 +289,21 @@ export function calculate(inputs: RetirementInputs): RetirementResult {
     monthlyPassiveIncome,
     monthlySalary,
     portfolio,
+    propertyValue,
+    propertyLoan,
   } = inputs;
 
-  const annualPassiveIncome = monthlyPassiveIncome * 12;
-  const targetNestEgg = annualPassiveIncome / 0.04;
+  // Factor in property net equity as part of starting asset base
+  const propertyEquity = Math.max(0, (propertyValue ?? 0) - (propertyLoan ?? 0));
+  const effectiveAssets = currentAssets + propertyEquity;
+
   const yearsToRetirement = Math.max(retirementAge - currentAge, 0);
   const months = yearsToRetirement * 12;
+
+  // Target nest egg must maintain today's purchasing power at retirement.
+  // Inflate monthly income to future nominal, then apply 4% SWR.
+  const nominalMonthlyAtRetirement = inflationAdjustedIncome(monthlyPassiveIncome, yearsToRetirement);
+  const targetNestEgg = Math.round((nominalMonthlyAtRetirement * 12) / 0.04);
 
   const portfolioProvided =
     portfolio.stocks + portfolio.options + portfolio.funds + portfolio.cash > 0;
@@ -293,7 +314,7 @@ export function calculate(inputs: RetirementInputs): RetirementResult {
   const paths: PathResult[] = PATHS.map((path) => {
     const monthlyRate = path.annualReturn / 12;
     const monthlySavingsNeeded = requiredMonthlyContribution(
-      currentAssets,
+      effectiveAssets,
       targetNestEgg,
       monthlyRate,
       months
@@ -307,7 +328,7 @@ export function calculate(inputs: RetirementInputs): RetirementResult {
     const yearlyProjection: { age: number; assets: number }[] = [];
     for (let y = 0; y <= yearsToRetirement; y++) {
       const assets = futureValueWithContributions(
-        currentAssets,
+        effectiveAssets,
         monthlyRate,
         y * 12,
         monthlySavingsNeeded
@@ -315,8 +336,17 @@ export function calculate(inputs: RetirementInputs): RetirementResult {
       yearlyProjection.push({ age: currentAge + y, assets: Math.round(assets) });
     }
 
-    const feasible = monthlySavingsNeeded >= 0 && annualIncomeNeeded40pct < 2_000_000;
-    const salaryBreakdown = calcSalaryBreakdown(monthlySavingsNeeded, monthlySalary);
+    // Compute salary breakdown against take-home (after CPF), not gross
+    const salaryBreakdown =
+      monthlySalary > 0
+        ? calcSalaryBreakdown(monthlySavingsNeeded, monthlySalary, currentAge)
+        : undefined;
+
+    // Feasible: savings amount is non-negative and (if salary provided) doesn't exceed take-home
+    const feasible =
+      monthlySavingsNeeded >= 0 &&
+      (monthlySalary === 0 || salaryBreakdown?.verdict !== "impossible");
+
     const portfolioAlignment = assessment?.alignments.find((a) => a.pathKey === path.key);
 
     return {
@@ -338,7 +368,7 @@ export function calculate(inputs: RetirementInputs): RetirementResult {
     };
   });
 
-  // pick recommended path: most feasible given salary (prefer manageable/easy)
+  // Pick recommended path: most feasible given salary (prefer manageable/easy)
   if (monthlySalary > 0) {
     const good = paths.filter(
       (p) =>
@@ -346,7 +376,7 @@ export function calculate(inputs: RetirementInputs): RetirementResult {
         ["easy", "manageable", "hard"].includes(p.salaryBreakdown.verdict)
     );
     if (good.length > 0) {
-      // prefer the one closest to 40% savings rate
+      // prefer the one closest to 40% take-home savings rate
       good.sort(
         (a, b) =>
           Math.abs((a.salaryBreakdown!.savingsRate) - 0.4) -
@@ -356,7 +386,14 @@ export function calculate(inputs: RetirementInputs): RetirementResult {
     }
   }
 
-  return { targetNestEgg, yearsToRetirement, paths, portfolioAssessment: assessment, recommendedPathKey };
+  return {
+    targetNestEgg,
+    yearsToRetirement,
+    paths,
+    portfolioAssessment: assessment,
+    recommendedPathKey,
+    propertyEquity,
+  };
 }
 
 // ─── Achievable mode: given salary → find max passive income ─────────────────
@@ -375,18 +412,21 @@ export interface AchievablePath {
 }
 
 export interface AchievableScenario {
-  savingsRate: number;
-  monthlySavings: number;
-  monthlyLeftover: number;
+  savingsRate: number;      // fraction of take-home pay (not gross salary)
+  monthlySavings: number;   // absolute monthly savings amount
+  monthlyLeftover: number;  // take-home - monthlySavings (actual life expenses budget)
+  takeHome: number;         // gross salary minus employee CPF contribution
   paths: AchievablePath[];
 }
 
 export interface AchievableResult {
   yearsToRetirement: number;
   scenarios: AchievableScenario[];
-  // The single best realistic recommendation
   sweet: {
     savingsRate: number;
+    monthlySavings: number;   // actual monthly savings amount
+    monthlyLeftover: number;  // actual life expenses budget after savings
+    takeHome: number;         // gross salary minus employee CPF
     path: AchievablePath;
     rationale: string;
   };
@@ -397,19 +437,29 @@ export function calculateAchievable(
   retirementAge: number,
   currentAssets: number,
   monthlySalary: number,
-  portfolio: Portfolio
+  portfolio: Portfolio,
+  propertyValue?: number,
+  propertyLoan?: number
 ): AchievableResult {
   const years = Math.max(retirementAge - currentAge, 0);
   const months = years * 12;
 
+  // Factor in property net equity
+  const propertyEquity = Math.max(0, (propertyValue ?? 0) - (propertyLoan ?? 0));
+  const effectiveAssets = currentAssets + propertyEquity;
+
+  // CPF take-home: savings come from spendable income, not gross salary
+  const { takeHome } = calculateCPFMonthly(currentAge, monthlySalary);
+
   const scenarios: AchievableScenario[] = SAVINGS_RATES.map((rate) => {
-    const monthlySavings = Math.round(monthlySalary * rate);
-    const monthlyLeftover = monthlySalary - monthlySavings;
+    // Apply savings rate to take-home, not gross salary
+    const monthlySavings = Math.round(takeHome * rate);
+    const monthlyLeftover = takeHome - monthlySavings;
 
     const paths: AchievablePath[] = PATHS.map((path) => {
       const monthlyRate = path.annualReturn / 12;
       const finalAssets = futureValueWithContributions(
-        currentAssets,
+        effectiveAssets,
         monthlyRate,
         months,
         monthlySavings
@@ -419,7 +469,7 @@ export function calculateAchievable(
       const yearlyProjection = Array.from({ length: years + 1 }, (_, y) => ({
         age: currentAge + y,
         assets: Math.round(
-          futureValueWithContributions(currentAssets, monthlyRate, y * 12, monthlySavings)
+          futureValueWithContributions(effectiveAssets, monthlyRate, y * 12, monthlySavings)
         ),
       }));
 
@@ -435,19 +485,17 @@ export function calculateAchievable(
       };
     });
 
-    return { savingsRate: rate, monthlySavings, monthlyLeftover, paths };
+    return { savingsRate: rate, monthlySavings, monthlyLeftover, takeHome, paths };
   });
 
-  // Sweet spot: prefer 30–40% savings rate + best path that isn't "极激进"
-  // among feasible scenarios (leftover > $1500/mo)
+  // Sweet spot: leave enough take-home to live on ($1,500 minimum), avoid veryAggressive unless necessary
   let bestScenario = scenarios[2]; // default 30%
   let bestPath = bestScenario.paths[2]; // default aggressive
   let bestIncome = 0;
 
   for (const scenario of scenarios) {
-    if (scenario.monthlyLeftover < 1500) continue; // must leave enough to live on
+    if (scenario.monthlyLeftover < 1500) continue;
     for (const path of scenario.paths) {
-      // prefer not veryAggressive unless it's the only way
       const preferenceBonus = path.key === "veryAggressive" ? 0.7 : 1.0;
       if (path.monthlyPassiveIncome * preferenceBonus > bestIncome) {
         bestIncome = path.monthlyPassiveIncome * preferenceBonus;
@@ -457,26 +505,35 @@ export function calculateAchievable(
     }
   }
 
-  const rationale = buildRationale(bestScenario, bestPath, monthlySalary, years);
+  const rationale = buildRationale(bestScenario, bestPath, monthlySalary, takeHome, years);
 
   return {
     yearsToRetirement: years,
     scenarios,
-    sweet: { savingsRate: bestScenario.savingsRate, path: bestPath, rationale },
+    sweet: {
+      savingsRate: bestScenario.savingsRate,
+      monthlySavings: bestScenario.monthlySavings,
+      monthlyLeftover: bestScenario.monthlyLeftover,
+      takeHome,
+      path: bestPath,
+      rationale,
+    },
   };
 }
 
 function buildRationale(
   scenario: AchievableScenario,
   path: AchievablePath,
-  monthlySalary: number,
+  grossSalary: number,
+  takeHome: number,
   years: number
 ): string {
   const savePct = Math.round(scenario.savingsRate * 100);
-  const leftover = scenario.monthlyLeftover;
+  const cpfDeduction = grossSalary - takeHome;
   return (
-    `每月存入 ${fmt(scenario.monthlySavings)}（薪资的 ${savePct}%），` +
-    `生活费 ${fmt(leftover)}，` +
+    `税前月薪 ${fmt(grossSalary)}，扣 CPF 员工部分 ${fmt(cpfDeduction)} 后到手 ${fmt(takeHome)}，` +
+    `每月存入 ${fmt(scenario.monthlySavings)}（到手工资的 ${savePct}%），` +
+    `生活费 ${fmt(scenario.monthlyLeftover)}，` +
     `以「${path.label}」路径（${(path.annualReturn * 100).toFixed(0)}% 年化）` +
     `坚持 ${years} 年，` +
     `退休时资产 ${fmt(path.finalAssets)}，` +

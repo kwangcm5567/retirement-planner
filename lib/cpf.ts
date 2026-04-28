@@ -1,5 +1,10 @@
 // Singapore CPF contribution calculator (2025 rates)
 // Covers employees aged ≤55; employer + employee split; OA/SA/MA allocation
+//
+// NOTE (2025): CPF Special Account (SA) has been closed for members under age 55
+// as of early 2025. Mandatory SA contributions now flow to MediSave/OA under the
+// new rules. Voluntary RSTU top-ups to SA are still allowed up to FRS.
+// projectCPFSA() models the voluntary top-up trajectory only.
 
 export interface CPFRates {
   employee: number;  // fraction of wage

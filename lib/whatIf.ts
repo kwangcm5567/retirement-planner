@@ -1,5 +1,7 @@
 // What-If scenario comparison
 import { PATHS, PathKey } from "./retirement";
+import { inflationAdjustedIncome } from "./inflation";
+import { calculateCPFMonthly } from "./cpf";
 
 export interface ScenarioParams {
   label: string;
@@ -7,9 +9,10 @@ export interface ScenarioParams {
   retirementAge: number;
   currentAssets: number;
   monthlySalary: number;
-  savingsRate: number;  // 0-1
+  savingsRate: number;          // fraction of take-home pay (after CPF deduction)
   annualReturn: number;
   swr: number;
+  targetMonthlyIncome?: number; // actual retirement income goal in today's dollars
 }
 
 export interface ScenarioResult {
@@ -22,7 +25,8 @@ export interface ScenarioResult {
   finalAssets: number;
   monthlyPassiveIncome: number;
   monthlySavings: number;
-  monthlyLeftover: number;
+  monthlyLeftover: number;      // take-home minus savings
+  takeHome: number;             // gross salary minus employee CPF
   savingsRate: number;
   yearlyProjection: { age: number; assets: number }[];
   reachesTarget: boolean;
@@ -38,17 +42,25 @@ function fv(pv: number, r: number, m: number, c: number): number {
 export function computeScenario(params: ScenarioParams, scenarioColor: string): ScenarioResult {
   const {
     label, currentAge, retirementAge, currentAssets,
-    monthlySalary, savingsRate, annualReturn, swr,
+    monthlySalary, savingsRate, annualReturn, swr, targetMonthlyIncome,
   } = params;
 
   const years = Math.max(retirementAge - currentAge, 0);
   const months = years * 12;
   const mr = annualReturn / 12;
-  const monthlySavings = Math.round(monthlySalary * savingsRate);
-  const monthlyLeftover = monthlySalary - monthlySavings;
+
+  // Compute CPF take-home: savings come from spendable income, not gross salary
+  const { takeHome } = calculateCPFMonthly(currentAge, monthlySalary);
+  const monthlySavings = Math.round(takeHome * savingsRate);
+  const monthlyLeftover = takeHome - monthlySavings;
+
   const finalAssets = Math.round(fv(currentAssets, mr, months, monthlySavings));
   const monthlyPassiveIncome = Math.round((finalAssets * swr) / 12);
-  const targetNestEgg = Math.round((monthlySalary * 0.7 * 12) / swr); // rough target = 70% income replacement
+
+  // Target: use explicit income goal (inflation-adjusted) or fallback to 70% of take-home
+  const baseIncome = targetMonthlyIncome ?? (takeHome * 0.7);
+  const nominalIncome = inflationAdjustedIncome(baseIncome, years);
+  const targetNestEgg = Math.round((nominalIncome * 12) / swr);
 
   const yearlyProjection = Array.from({ length: years + 1 }, (_, y) => ({
     age: currentAge + y,
@@ -67,6 +79,7 @@ export function computeScenario(params: ScenarioParams, scenarioColor: string): 
     monthlyPassiveIncome,
     monthlySavings,
     monthlyLeftover,
+    takeHome,
     savingsRate,
     yearlyProjection,
     reachesTarget: finalAssets >= targetNestEgg,

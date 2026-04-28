@@ -35,10 +35,11 @@ function SalaryBadge({ path }: { path: PathResult }) {
       </div>
       {sb.verdict !== "impossible" ? (
         <p className="text-xs text-slate-400">
-          存完后每月剩 <span className="text-white font-medium">{fmt(Math.max(sb.monthlyLeftover, 0))}</span> 可用于生活支出
+          税后到手 <span className="text-white font-medium">{fmt(sb.takeHome)}</span>，存完后每月剩{" "}
+          <span className="text-white font-medium">{fmt(Math.max(sb.monthlyLeftover, 0))}</span> 可用于生活支出
         </p>
       ) : (
-        <p className="text-xs text-slate-400">月薪不足以覆盖所需储蓄，需提升收入或调整目标</p>
+        <p className="text-xs text-slate-400">扣 CPF 后到手 {fmt(sb.takeHome)}，仍不足以覆盖所需储蓄，需提升收入或降低目标</p>
       )}
     </div>
   );
@@ -125,7 +126,7 @@ function PathCard({
       )}
 
       {!path.feasible && (
-        <p className="text-xs text-red-400">所需收入过高（&gt;$2M/yr），建议重新考虑退休目标</p>
+        <p className="text-xs text-red-400">CPF 后到手工资无法覆盖所需储蓄额，建议提高收入或延长退休年龄</p>
       )}
     </div>
   );
@@ -147,7 +148,7 @@ export default function ResultSummary({
           <Stat label="退休年龄" value={`${inputs.retirementAge} 岁`} />
           <Stat label="剩余时间" value={`${result.yearsToRetirement} 年`} />
           <Stat label="月被动收入目标" value={fmt(inputs.monthlyPassiveIncome)} />
-          <Stat label="所需总资产（4% SWR）" value={fmt(result.targetNestEgg)} accent />
+          <Stat label="所需总资产（含通胀·4% SWR）" value={fmt(result.targetNestEgg)} accent />
         </div>
         {(inputs.propertyValue ?? 0) > 0 && (() => {
           const equity = (inputs.propertyValue ?? 0) - (inputs.propertyLoan ?? 0);
@@ -172,7 +173,7 @@ export default function ResultSummary({
         {inputs.monthlySalary > 0 && (
           <p className="text-xs text-slate-500 mt-3">
             当前月薪 {fmt(inputs.monthlySalary)}，年收入约 {fmt(inputs.monthlySalary * 12)}。
-            下方各路径显示对应的储蓄压力。
+            下方储蓄率和剩余均基于<span className="text-white">扣除 CPF 员工部分后的到手金额</span>计算。
           </p>
         )}
         {!inputs.monthlySalary && (
@@ -212,7 +213,7 @@ export default function ResultSummary({
       </div>
 
       <p className="text-xs text-slate-600 text-center pb-2">
-        * 简化模型，未含税务、通胀及市场波动。激进路径历史上可实现但波动极大，过去表现不代表未来。
+        * 目标资产已按 3% 年通胀调整为退休时名义金额。储蓄率基于税后到手计算（扣除 CPF 员工部分）。激进路径历史上可实现但波动极大，过去表现不代表未来。
       </p>
     </div>
   );

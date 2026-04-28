@@ -29,29 +29,43 @@ export function calculateMilestones(
   annualReturn: number,
   yearsToProject: number = 40
 ): Milestone[] {
+  const monthlyRate = annualReturn / 12;
+
+  function fvAt(months: number): number {
+    if (monthlyRate === 0) return currentAssets + monthlyContribution * months;
+    const g = Math.pow(1 + monthlyRate, months);
+    return currentAssets * g + monthlyContribution * ((g - 1) / monthlyRate);
+  }
+
   return MILESTONE_DEFINITIONS.map(({ amount, label, meaning }) => {
     if (currentAssets >= amount) {
       return { amount, label, meaning, hitAge: currentAge, yearsFromNow: 0 };
     }
 
-    const monthlyRate = annualReturn / 12;
     let hitAge: number | null = null;
     let yearsFromNow: number | null = null;
+    const maxMonths = yearsToProject * 12;
 
-    // Binary search for when we hit the milestone
-    for (let m = 1; m <= yearsToProject * 12; m++) {
-      let fv: number;
-      if (monthlyRate === 0) {
-        fv = currentAssets + monthlyContribution * m;
-      } else {
-        const g = Math.pow(1 + monthlyRate, m);
-        fv = currentAssets * g + monthlyContribution * ((g - 1) / monthlyRate);
-      }
-      if (fv >= amount) {
+    if (monthlyContribution === 0 && monthlyRate > 0 && currentAssets > 0) {
+      // Analytical solution: currentAssets * (1+r)^m >= amount → m = log(amount/pv) / log(1+r)
+      const m = Math.log(amount / currentAssets) / Math.log(1 + monthlyRate);
+      if (m > 0 && m <= maxMonths) {
         const years = m / 12;
         hitAge = Math.round((currentAge + years) * 10) / 10;
         yearsFromNow = Math.round(years * 10) / 10;
-        break;
+      }
+    } else {
+      // Binary search for the first month where portfolio crosses the milestone (O(log n))
+      let lo = 1, hi = maxMonths + 1;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (fvAt(mid) >= amount) hi = mid;
+        else lo = mid + 1;
+      }
+      if (lo <= maxMonths && fvAt(lo) >= amount) {
+        const years = lo / 12;
+        hitAge = Math.round((currentAge + years) * 10) / 10;
+        yearsFromNow = Math.round(years * 10) / 10;
       }
     }
 
