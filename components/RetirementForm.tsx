@@ -302,24 +302,26 @@ export default function RetirementForm({ onSubmit }: Props) {
         <button
           type="button"
           onClick={() => setIsForeigner(false)}
-          className={`flex-1 py-2 text-xs font-semibold transition ${
+          className={`flex-1 py-2.5 flex flex-col items-center gap-0.5 transition ${
             !isForeigner
               ? "bg-blue-600 text-white"
               : "bg-slate-800 text-slate-400 hover:text-white"
           }`}
         >
-          公民 / PR（SRS $15,300/yr）
+          <span className="text-xs font-semibold">公民 / PR</span>
+          <span className="text-[10px] opacity-75">SRS $15,300/yr</span>
         </button>
         <button
           type="button"
           onClick={() => setIsForeigner(true)}
-          className={`flex-1 py-2 text-xs font-semibold transition ${
+          className={`flex-1 py-2.5 flex flex-col items-center gap-0.5 transition ${
             isForeigner
               ? "bg-blue-600 text-white"
               : "bg-slate-800 text-slate-400 hover:text-white"
           }`}
         >
-          外籍人士（SRS $35,700/yr）
+          <span className="text-xs font-semibold">外籍人士</span>
+          <span className="text-[10px] opacity-75">SRS $35,700/yr</span>
         </button>
       </div>
 

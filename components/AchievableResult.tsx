@@ -93,7 +93,7 @@ interface Props {
 }
 
 export default function AchievableResult({
-  result, currentAge, retirementAge,
+  result, monthlySalary, currentAge, retirementAge,
 }: Props) {
   const [selected, setSelected] = useState<{ savingsRate: number; pathKey: string }>({
     savingsRate: result.sweet.savingsRate,
@@ -104,9 +104,8 @@ export default function AchievableResult({
   const selectedPath = selectedScenario.paths.find((p) => p.key === selected.pathKey)!;
 
   const { sweet } = result;
-  const cpfDeduction = sweet.takeHome
-    ? Math.max(0, (selectedScenario.takeHome ?? 0) - sweet.takeHome + (sweet.takeHome > 0 ? 0 : 0))
-    : 0;
+  // CPF employee deduction = gross salary - take-home
+  const cpfDeduction = Math.max(0, monthlySalary - sweet.takeHome);
 
   return (
     <div className="flex flex-col gap-5">
@@ -143,18 +142,18 @@ export default function AchievableResult({
           {sweet.rationale}
         </div>
 
-        {/* CPF-aware salary breakdown */}
-        <div className="mt-3 grid grid-cols-4 gap-2">
+        {/* CPF-aware salary breakdown — 手机 2 列，宽屏 4 列 */}
+        <div className="mt-3 grid grid-cols-2 md:grid-cols-4 gap-2">
           <div className="rounded-lg bg-slate-900/60 px-3 py-2 text-center">
             <p className="text-[10px] text-slate-500 mb-0.5">税前月薪</p>
-            <p className="text-sm font-bold text-white">{fmt(sweet.takeHome + cpfDeduction)}</p>
+            <p className="text-sm font-bold text-white">{fmt(monthlySalary)}</p>
           </div>
           <div className="rounded-lg bg-slate-900/60 px-3 py-2 text-center">
             <p className="text-[10px] text-slate-500 mb-0.5">CPF 员工扣款</p>
             <p className="text-sm font-bold text-red-400">-{fmt(cpfDeduction)}</p>
           </div>
           <div className="rounded-lg bg-slate-900/60 px-3 py-2 text-center">
-            <p className="text-[10px] text-slate-500 mb-0.5">每月存入（税后 {Math.round(sweet.savingsRate * 100)}%）</p>
+            <p className="text-[10px] text-slate-500 mb-0.5">每月存入（税后{Math.round(sweet.savingsRate * 100)}%）</p>
             <p className="text-sm font-bold" style={{ color: sweet.path.color }}>
               {fmt(sweet.monthlySavings)}
             </p>
