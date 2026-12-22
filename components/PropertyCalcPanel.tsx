@@ -7,6 +7,7 @@ import {
 } from "recharts";
 import {
   calculatePropertyPurchase,
+  computeBuyTiming,
   type PropertyCalcInputs,
 } from "@/lib/propertyCalc";
 import { fmt } from "@/lib/retirement";
@@ -75,9 +76,9 @@ export default function PropertyCalcPanel({ age, monthlySalary }: Props) {
     persist({ [key]: val });
   }
 
-  const result = useMemo(() => {
+  const inputs: PropertyCalcInputs | null = useMemo(() => {
     if (!purchasePrice || purchasePrice <= 0) return null;
-    const inputs: PropertyCalcInputs = {
+    return {
       purchasePrice,
       currentOA,
       age,
@@ -87,8 +88,10 @@ export default function PropertyCalcPanel({ age, monthlySalary }: Props) {
       citizenshipStatus: citizenship,
       propertyCount: propCount,
     };
-    return calculatePropertyPurchase(inputs);
   }, [purchasePrice, currentOA, age, monthlySalary, loanTenure, interestRate, citizenship, propCount]);
+
+  const result = useMemo(() => inputs ? calculatePropertyPurchase(inputs) : null, [inputs]);
+  const timing = useMemo(() => inputs ? computeBuyTiming(inputs) : null, [inputs]);
 
   const inputCls = "rounded-lg bg-slate-800 border border-slate-700 px-3 py-2 text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 w-full";
 
@@ -326,6 +329,103 @@ export default function PropertyCalcPanel({ age, monthlySalary }: Props) {
               </div>
             </div>
           </div>
+          {/* ── Buy-timing analysis ── */}
+          {timing && (
+            <div className="rounded-2xl border border-slate-700 bg-slate-800/40 p-4 flex flex-col gap-4">
+              <div>
+                <p className="text-sm font-semibold text-white">买房时机分析</p>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  根据当前 OA 存款速度（{fmt(timing.scenarios[0].monthlyFromOA)}/月），需要多久 OA 才足够支付首付 20%
+                </p>
+              </div>
+
+              {/* OA progress toward down payment */}
+              <div>
+                <div className="flex justify-between text-xs text-slate-400 mb-1.5">
+                  <span>OA 进度 — 目标首付 {fmt(timing.oaRequiredForDP)}</span>
+                  <span className={timing.oaProgressPct >= 100 ? "text-green-400 font-semibold" : ""}>
+                    {timing.oaProgressPct}%
+                  </span>
+                </div>
+                <div className="h-2.5 rounded-full bg-slate-700 overflow-hidden">
+                  <div
+                    className={`h-full rounded-full transition-all ${timing.oaProgressPct >= 100 ? "bg-green-500" : "bg-blue-500"}`}
+                    style={{ width: `${Math.min(100, timing.oaProgressPct)}%` }}
+                  />
+                </div>
+                <div className="flex justify-between text-[10px] text-slate-600 mt-1">
+                  <span>当前 OA {fmt(currentOA)}</span>
+                  <span>需要 {fmt(timing.oaRequiredForDP)}</span>
+                </div>
+              </div>
+
+              {/* Recommendation */}
+              <div className={`rounded-xl px-4 py-3 text-sm ${
+                timing.yearsToOASufficient === 0
+                  ? "bg-green-900/30 border border-green-700 text-green-200"
+                  : timing.yearsToOASufficient === null
+                    ? "bg-red-900/20 border border-red-800 text-red-300"
+                    : "bg-amber-900/20 border border-amber-800 text-amber-200"
+              }`}>
+                {timing.yearsToOASufficient === 0 && (
+                  <span>OA 余额已经足够支付 20% 首付，无需额外现金补缺。</span>
+                )}
+                {timing.yearsToOASufficient !== null && timing.yearsToOASufficient > 0 && (
+                  <span>
+                    <span className="font-bold">建议再等约 {timing.yearsToOASufficient} 年</span>后买房 —— 届时 OA 将足够支付全部 20% 首付（{fmt(timing.oaRequiredForDP)}），可节省签约时 {fmt(timing.oaRequiredForDP - currentOA)} 的现金压力。
+                  </span>
+                )}
+                {timing.yearsToOASufficient === null && (
+                  <span>
+                    以当前月薪 OA 贡献（{fmt(timing.scenarios[0].monthlyFromOA)}/月），OA <span className="font-bold">无法在 30 年内</span>累积到足够支付 20% 首付（{fmt(timing.oaRequiredForDP)}）。建议提高月薪或考虑现金补足。
+                  </span>
+                )}
+              </div>
+
+              {/* Scenario table */}
+              <div>
+                <p className="text-xs text-slate-400 mb-2">如果你在 N 年后买房（首付现金压力对比）</p>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs text-left">
+                    <thead>
+                      <tr className="text-slate-500 border-b border-slate-700">
+                        <th className="pb-1.5 pr-3 font-normal">买房时间</th>
+                        <th className="pb-1.5 pr-3 font-normal text-right">OA 余额</th>
+                        <th className="pb-1.5 pr-3 font-normal text-right">OA 付首付</th>
+                        <th className="pb-1.5 pr-3 font-normal text-right">现金补缺</th>
+                        <th className="pb-1.5 font-normal text-right">签约总现金</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {timing.scenarios.map((s) => {
+                        const isReady = s.oaForDP >= timing.oaRequiredForDP;
+                        const isNow = s.yearsFromNow === 0;
+                        return (
+                          <tr key={s.yearsFromNow}
+                            className={`border-b border-slate-800 ${isReady ? "text-green-300" : isNow ? "text-slate-200" : "text-slate-400"}`}>
+                            <td className="py-1.5 pr-3 font-medium">
+                              {s.yearsFromNow === 0 ? "现在" : `+${s.yearsFromNow} 年`}
+                              {isReady && <span className="ml-1 text-green-400">✓</span>}
+                            </td>
+                            <td className="py-1.5 pr-3 text-right">{fmt(s.oaAtThat)}</td>
+                            <td className="py-1.5 pr-3 text-right">{fmt(s.oaForDP)}</td>
+                            <td className={`py-1.5 pr-3 text-right ${s.cashForDP > 0 ? "text-amber-400" : "text-green-400"}`}>
+                              {s.cashForDP > 0 ? fmt(s.cashForDP) : "—"}
+                            </td>
+                            <td className="py-1.5 text-right font-semibold">{fmt(s.totalCashUpfront)}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+                <p className="text-[10px] text-slate-600 mt-1.5">
+                  签约总现金 = 5% 强制现金首付 + 20% 现金补缺 + BSD/ABSD 印花税。每月月供金额不变（贷款 75%）。
+                </p>
+              </div>
+            </div>
+          )}
+
         </>
       )}
 
