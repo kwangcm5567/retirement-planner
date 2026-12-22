@@ -30,7 +30,9 @@ import { buildRebalanceReport } from "@/lib/rebalance";
 import { toRealValue } from "@/lib/inflation";
 import { calculateCPFMonthly } from "@/lib/cpf";
 import CPFPanel from "@/components/CPFPanel";
+import CashFlowPanel from "@/components/CashFlowPanel";
 import ProgressPanel from "@/components/ProgressPanel";
+import type { MonthlyExpenses } from "@/lib/cashFlow";
 import type { PathKey } from "@/lib/retirement";
 
 type Tab =
@@ -39,6 +41,7 @@ type Tab =
   | "fire"
   | "whatif"
   | "income"
+  | "cashflow"
   | "cpf"
   | "progress"
   | "stocks"
@@ -53,6 +56,7 @@ const TABS: { id: Tab; label: string; icon: string }[] = [
   { id: "fire",        label: "FIRE",     icon: "🏖️" },
   { id: "whatif",      label: "假设",     icon: "🆚" },
   { id: "income",      label: "收入",     icon: "💰" },
+  { id: "cashflow",    label: "现金流",   icon: "💵" },
   { id: "cpf",         label: "CPF",      icon: "🏛️" },
   { id: "progress",    label: "进度",     icon: "📅" },
   { id: "stocks",      label: "选股",     icon: "📈" },
@@ -67,6 +71,7 @@ interface AppState {
   inputs: RetirementInputs;
   targetResult: RetirementResult | null;
   achievableResult: AchievableResultType | null;
+  expenses: MonthlyExpenses;
 }
 
 export default function Home() {
@@ -95,7 +100,7 @@ export default function Home() {
 
   function handleSubmit(submission: FormSubmission) {
     setCalcError(null);
-    const { inputs, mode } = submission;
+    const { inputs, mode, expenses } = submission;
     try {
       if (mode === "maximize") {
         const achievableResult = calculateAchievable(
@@ -103,9 +108,9 @@ export default function Home() {
           inputs.currentAssets, inputs.monthlySalary, inputs.portfolio,
           inputs.propertyValue, inputs.propertyLoan
         );
-        setState({ mode, inputs, targetResult: null, achievableResult });
+        setState({ mode, inputs, targetResult: null, achievableResult, expenses });
       } else {
-        setState({ mode, inputs, targetResult: calculate(inputs), achievableResult: null });
+        setState({ mode, inputs, targetResult: calculate(inputs), achievableResult: null, expenses });
       }
       setActiveTab("overview");
     } catch (e) {
@@ -462,6 +467,20 @@ export default function Home() {
                   {/* What-If */}
                   {activeTab === "whatif" && whatIfBase && (
                     <WhatIfPanel base={whatIfBase} />
+                  )}
+
+                  {/* Cash Flow */}
+                  {activeTab === "cashflow" && state.inputs.monthlySalary > 0 && (
+                    <CashFlowPanel
+                      age={state.inputs.currentAge}
+                      retirementAge={state.inputs.retirementAge}
+                      grossSalary={state.inputs.monthlySalary}
+                      expenses={state.expenses}
+                      recommendedMonthlySavings={monthlySavings}
+                    />
+                  )}
+                  {activeTab === "cashflow" && state.inputs.monthlySalary === 0 && (
+                    <EmptyState message="请填入月薪以生成现金流分析" />
                   )}
 
                   {/* Income Stack */}

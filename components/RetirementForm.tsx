@@ -5,6 +5,7 @@ import { useForm, type Resolver, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { RetirementInputs } from "@/lib/retirement";
+import type { MonthlyExpenses } from "@/lib/cashFlow";
 
 const LS_KEY = "retirementFormData";
 
@@ -23,6 +24,9 @@ const baseSchema = z.object({
   portfolioFunds: z.coerce.number().min(0).max(100).default(0),
   portfolioCash: z.coerce.number().min(0).max(100).default(0),
   isForeigner: z.boolean().default(false),
+  monthlyRent: z.coerce.number().min(0).default(0),
+  monthlyInstallments: z.coerce.number().min(0).default(0),
+  monthlyLiving: z.coerce.number().min(0).default(0),
 }).refine((d) => d.retirementAge > d.currentAge, {
   message: "退休年龄必须大于当前年龄",
   path: ["retirementAge"],
@@ -70,6 +74,7 @@ function SectionHeader({ children }: { children: React.ReactNode }) {
 export interface FormSubmission {
   inputs: RetirementInputs;
   mode: "target" | "maximize"; // target = user set income; maximize = system calculates max
+  expenses: MonthlyExpenses;
 }
 
 interface Props {
@@ -136,6 +141,11 @@ export default function RetirementForm({ onSubmit }: Props) {
   function handleValid(raw: FormRaw) {
     onSubmit({
       mode,
+      expenses: {
+        rent: raw.monthlyRent ?? 0,
+        installments: raw.monthlyInstallments ?? 0,
+        living: raw.monthlyLiving ?? 0,
+      },
       inputs: {
         currentAge: raw.currentAge,
         retirementAge: raw.retirementAge,
@@ -295,6 +305,24 @@ export default function RetirementForm({ onSubmit }: Props) {
           {!portfolioOk && " — 系统将自动归一化"}
         </div>
       )}
+
+      {/* ── Monthly expenses ── */}
+      <SectionHeader>月度支出（选填）</SectionHeader>
+      <p className="text-xs text-slate-500 -mt-2">
+        填入后系统计算你每月实际可用于储蓄的资金，并与推荐储蓄目标对比。<br />
+        <span className="text-slate-600">例：房租 $1,800 + 分期 $500 + 日常 $1,200 → 支出 $3,500</span>
+      </p>
+      <div className="grid grid-cols-1 gap-3">
+        <Field label="住房支出（房租 / 房贷月供，SGD）" optional error={errors.monthlyRent?.message}>
+          <input type="number" {...register("monthlyRent")} className={inputCls} placeholder="1800" />
+        </Field>
+        <Field label="分期付款（车贷 / 个人贷款 / 信用卡分期，SGD）" optional error={errors.monthlyInstallments?.message}>
+          <input type="number" {...register("monthlyInstallments")} className={inputCls} placeholder="500" />
+        </Field>
+        <Field label="日常生活（餐饮 / 交通 / 水电 / 订阅，SGD）" optional error={errors.monthlyLiving?.message}>
+          <input type="number" {...register("monthlyLiving")} className={inputCls} placeholder="1200" />
+        </Field>
+      </div>
 
       {/* ── Residency status (affects SRS limit) ── */}
       <SectionHeader>身份状态（影响 SRS 上限）</SectionHeader>
