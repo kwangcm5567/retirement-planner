@@ -31,6 +31,7 @@ import { toRealValue } from "@/lib/inflation";
 import { calculateCPFMonthly } from "@/lib/cpf";
 import CPFPanel from "@/components/CPFPanel";
 import CashFlowPanel from "@/components/CashFlowPanel";
+import PropertyCalcPanel from "@/components/PropertyCalcPanel";
 import ProgressPanel from "@/components/ProgressPanel";
 import type { MonthlyExpenses } from "@/lib/cashFlow";
 import type { PathKey } from "@/lib/retirement";
@@ -42,6 +43,7 @@ type Tab =
   | "whatif"
   | "income"
   | "cashflow"
+  | "property"
   | "cpf"
   | "progress"
   | "stocks"
@@ -57,6 +59,7 @@ const TABS: { id: Tab; label: string; icon: string }[] = [
   { id: "whatif",      label: "假设",     icon: "🆚" },
   { id: "income",      label: "收入",     icon: "💰" },
   { id: "cashflow",    label: "现金流",   icon: "💵" },
+  { id: "property",    label: "买房",     icon: "🏠" },
   { id: "cpf",         label: "CPF",      icon: "🏛️" },
   { id: "progress",    label: "进度",     icon: "📅" },
   { id: "stocks",      label: "选股",     icon: "📈" },
@@ -481,6 +484,14 @@ export default function Home() {
                   )}
                   {activeTab === "cashflow" && state.inputs.monthlySalary === 0 && (
                     <EmptyState message="请填入月薪以生成现金流分析" />
+                  )}
+
+                  {/* Property Calculator */}
+                  {activeTab === "property" && (
+                    <PropertyCalcPanel
+                      age={state.inputs.currentAge}
+                      monthlySalary={state.inputs.monthlySalary}
+                    />
                   )}
 
                   {/* Income Stack */}
