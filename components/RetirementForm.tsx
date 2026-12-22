@@ -170,8 +170,16 @@ export default function RetirementForm({ onSubmit }: Props) {
       onSubmit={(e) => { e.preventDefault(); void handleSubmit(handleValid)(e); }}
       className="bg-slate-900 border border-slate-800 rounded-2xl p-6 flex flex-col gap-4"
     >
-      <h2 className="text-lg font-semibold text-white">我的财务状况</h2>
-      <p className="text-xs text-slate-500 -mt-2">填入真实数字，系统会帮你找到最优退休路径。全部字段实时保存，刷新不丢失。</p>
+      <div className="flex items-start justify-between gap-2">
+        <h2 className="text-lg font-semibold text-white">我的财务状况</h2>
+        {mounted && (
+          <span className="text-[10px] text-slate-600 bg-slate-800 border border-slate-700 px-2 py-1 rounded-lg flex items-center gap-1 shrink-0 mt-0.5">
+            <span className="w-1.5 h-1.5 rounded-full bg-green-500 inline-block" />
+            自动保存
+          </span>
+        )}
+      </div>
+      <p className="text-xs text-slate-500 -mt-2">填入真实数字，系统会帮你找到最优退休路径。全部字段自动保存，刷新不丢失。</p>
 
       {/* ── Age & assets ── */}
       <div className="grid grid-cols-2 gap-4">
@@ -202,6 +210,24 @@ export default function RetirementForm({ onSubmit }: Props) {
       >
         <input type="number" {...register("monthlySalary")} className={inputCls} placeholder="6000" />
       </Field>
+
+      {/* ── Monthly expenses ── */}
+      <SectionHeader>月度固定支出（选填）</SectionHeader>
+      <p className="text-xs text-slate-500 -mt-2">
+        填入每月固定支出，系统计算扣除 CPF 和支出后你真正可以存多少钱。<br />
+        <span className="text-slate-600">例：房租 $1,800 + 分期 $500 + 日常 $1,200 → 实际可储蓄金额见「现金流」标签</span>
+      </p>
+      <div className="grid grid-cols-1 gap-3">
+        <Field label="住房支出（房租 / 房贷月供，SGD）" optional error={errors.monthlyRent?.message}>
+          <input type="number" {...register("monthlyRent")} className={inputCls} placeholder="1800" />
+        </Field>
+        <Field label="分期付款（车贷 / 个人贷款 / 信用卡分期，SGD）" optional error={errors.monthlyInstallments?.message}>
+          <input type="number" {...register("monthlyInstallments")} className={inputCls} placeholder="0" />
+        </Field>
+        <Field label="日常生活（餐饮 / 交通 / 水电 / 订阅，SGD）" optional error={errors.monthlyLiving?.message}>
+          <input type="number" {...register("monthlyLiving")} className={inputCls} placeholder="1200" />
+        </Field>
+      </div>
 
       {/* ── Property ── */}
       <SectionHeader>房产净值（选填）</SectionHeader>
@@ -305,24 +331,6 @@ export default function RetirementForm({ onSubmit }: Props) {
           {!portfolioOk && " — 系统将自动归一化"}
         </div>
       )}
-
-      {/* ── Monthly expenses ── */}
-      <SectionHeader>月度支出（选填）</SectionHeader>
-      <p className="text-xs text-slate-500 -mt-2">
-        填入后系统计算你每月实际可用于储蓄的资金，并与推荐储蓄目标对比。<br />
-        <span className="text-slate-600">例：房租 $1,800 + 分期 $500 + 日常 $1,200 → 支出 $3,500</span>
-      </p>
-      <div className="grid grid-cols-1 gap-3">
-        <Field label="住房支出（房租 / 房贷月供，SGD）" optional error={errors.monthlyRent?.message}>
-          <input type="number" {...register("monthlyRent")} className={inputCls} placeholder="1800" />
-        </Field>
-        <Field label="分期付款（车贷 / 个人贷款 / 信用卡分期，SGD）" optional error={errors.monthlyInstallments?.message}>
-          <input type="number" {...register("monthlyInstallments")} className={inputCls} placeholder="500" />
-        </Field>
-        <Field label="日常生活（餐饮 / 交通 / 水电 / 订阅，SGD）" optional error={errors.monthlyLiving?.message}>
-          <input type="number" {...register("monthlyLiving")} className={inputCls} placeholder="1200" />
-        </Field>
-      </div>
 
       {/* ── Residency status (affects SRS limit) ── */}
       <SectionHeader>身份状态（影响 SRS 上限）</SectionHeader>
