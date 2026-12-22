@@ -8,7 +8,8 @@ import {
 import {
   calculatePropertyPurchase,
   computeBuyTiming,
-  type PropertyCalcInputs,
+  maxAffordablePriceNow,
+  type BuyTimingInputs,
 } from "@/lib/propertyCalc";
 import { fmt } from "@/lib/retirement";
 
@@ -29,6 +30,9 @@ type Saved = {
   annualInterestRate: number;
   citizenshipStatus: "citizen" | "pr" | "foreigner";
   propertyCount: 1 | 2 | 3;
+  cashSavings: number;
+  monthlyCashSaving: number;
+  maxMonthlyCash: number;
 };
 
 function persist(vals: Partial<Saved>) {
@@ -60,9 +64,14 @@ function Row({
 interface Props {
   age: number;
   monthlySalary: number;
+  currentAssets: number;
+  existingDebtMonthly: number;
+  availableMonthly: number;
 }
 
-export default function PropertyCalcPanel({ age, monthlySalary }: Props) {
+export default function PropertyCalcPanel({
+  age, monthlySalary, currentAssets, existingDebtMonthly, availableMonthly,
+}: Props) {
   const saved = useMemo(() => getSaved(), []);
 
   const [purchasePrice, setPurchasePrice] = useState(saved.purchasePrice ?? 1_500_000);
@@ -71,12 +80,15 @@ export default function PropertyCalcPanel({ age, monthlySalary }: Props) {
   const [interestRate, setInterestRate] = useState(saved.annualInterestRate ?? 0.035);
   const [citizenship, setCitizenship] = useState<"citizen" | "pr" | "foreigner">(saved.citizenshipStatus ?? "citizen");
   const [propCount, setPropCount] = useState<1 | 2 | 3>(saved.propertyCount ?? 1);
+  const [cashSavings, setCashSavings] = useState(saved.cashSavings ?? currentAssets);
+  const [monthlyCashSaving, setMonthlyCashSaving] = useState(saved.monthlyCashSaving ?? Math.round(availableMonthly / 2));
+  const [maxMonthlyCash, setMaxMonthlyCash] = useState(saved.maxMonthlyCash ?? Math.round(availableMonthly / 2));
 
   function update<K extends keyof Saved>(key: K, val: Saved[K]) {
     persist({ [key]: val });
   }
 
-  const inputs: PropertyCalcInputs | null = useMemo(() => {
+  const inputs: BuyTimingInputs | null = useMemo(() => {
     if (!purchasePrice || purchasePrice <= 0) return null;
     return {
       purchasePrice,
@@ -87,11 +99,17 @@ export default function PropertyCalcPanel({ age, monthlySalary }: Props) {
       annualInterestRate: interestRate,
       citizenshipStatus: citizenship,
       propertyCount: propCount,
+      existingDebtMonthly,
+      cashSavings,
+      monthlyCashSaving,
+      maxMonthlyCash,
     };
-  }, [purchasePrice, currentOA, age, monthlySalary, loanTenure, interestRate, citizenship, propCount]);
+  }, [purchasePrice, currentOA, age, monthlySalary, loanTenure, interestRate, citizenship, propCount,
+    existingDebtMonthly, cashSavings, monthlyCashSaving, maxMonthlyCash]);
 
   const result = useMemo(() => inputs ? calculatePropertyPurchase(inputs) : null, [inputs]);
   const timing = useMemo(() => inputs ? computeBuyTiming(inputs) : null, [inputs]);
+  const affordableNow = useMemo(() => inputs ? maxAffordablePriceNow(inputs) : 0, [inputs]);
 
   const inputCls = "rounded-lg bg-slate-800 border border-slate-700 px-3 py-2 text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 w-full";
 
@@ -125,7 +143,7 @@ export default function PropertyCalcPanel({ age, monthlySalary }: Props) {
         </div>
         <div className="flex flex-col gap-1">
           <label className="text-xs text-slate-400">年利率（如 3.5 = 3.5%）</label>
-          <input type="number" value={interestRate * 100} step={0.1} className={inputCls}
+          <input type="number" value={Number((interestRate * 100).toFixed(2))} step={0.1} className={inputCls}
             onChange={(e) => { const v = Number(e.target.value) / 100; setInterestRate(v); update("annualInterestRate", v); }} />
           <span className="text-[10px] text-slate-600">当前浮动利率约 3–4%，固定期约 3.3%</span>
         </div>
@@ -168,7 +186,7 @@ export default function PropertyCalcPanel({ age, monthlySalary }: Props) {
           {/* TDSR warning */}
           {result.tdsrBreached && (
             <div className="rounded-xl border border-red-800 bg-red-900/20 px-4 py-3 text-xs text-red-300">
-              <span className="font-bold text-red-200">⚠ TDSR 超标：</span> 月供 {fmt(result.monthlyMortgage)} 占税前月薪 {(result.tdsrPct * 100).toFixed(0)}%，超过银行上限 55%。贷款申请可能被拒，需要降低贷款额或提高收入。
+              <span className="font-bold text-red-200">⚠ TDSR 超标：</span> 按 MAS 压力测试利率（至少 4%）加上现有分期 {fmt(existingDebtMonthly)}，每月债务占税前月薪 {(result.tdsrPct * 100).toFixed(0)}%，超过上限 55%。银行不会批足 75% 贷款，请看下方「买房时机分析」。
             </div>
           )}
 
@@ -263,7 +281,7 @@ export default function PropertyCalcPanel({ age, monthlySalary }: Props) {
               <p className="text-xs font-semibold text-slate-300">OA 余额预测（贷款期间）</p>
               <p className="text-[10px] text-slate-500">
                 {result.monthsOASustains !== null
-                  ? `第 ${result.monthsOASustains} 个月 OA 耗尽，之后全额现金还款`
+                  ? "OA 没有余额，每月新增的 OA 全数用于月供"
                   : "OA 贷款期间不会耗尽 ✓"}
               </p>
             </div>
@@ -333,96 +351,76 @@ export default function PropertyCalcPanel({ age, monthlySalary }: Props) {
           {timing && (
             <div className="rounded-2xl border border-slate-700 bg-slate-800/40 p-4 flex flex-col gap-4">
               <div>
-                <p className="text-sm font-semibold text-white">买房时机分析</p>
+                <p className="text-sm font-semibold text-white">买房时机分析：等几年才供得起？</p>
                 <p className="text-[11px] text-slate-500 mt-0.5">
-                  根据当前 OA 存款速度（{fmt(timing.scenarios[0].monthlyFromOA)}/月），需要多久 OA 才足够支付首付 20%
+                  贷款额按你供得起的月供和 TDSR 上限倒推，不足的部分用 OA 和现金补上
                 </p>
               </div>
 
-              {/* OA progress toward down payment */}
-              <div>
-                <div className="flex justify-between text-xs text-slate-400 mb-1.5">
-                  <span>OA 进度 — 目标首付 {fmt(timing.oaRequiredForDP)}</span>
-                  <span className={timing.oaProgressPct >= 100 ? "text-green-400 font-semibold" : ""}>
-                    {timing.oaProgressPct}%
-                  </span>
-                </div>
-                <div className="h-2.5 rounded-full bg-slate-700 overflow-hidden">
-                  <div
-                    className={`h-full rounded-full transition-all ${timing.oaProgressPct >= 100 ? "bg-green-500" : "bg-blue-500"}`}
-                    style={{ width: `${Math.min(100, timing.oaProgressPct)}%` }}
-                  />
-                </div>
-                <div className="flex justify-between text-[10px] text-slate-600 mt-1">
-                  <span>当前 OA {fmt(currentOA)}</span>
-                  <span>需要 {fmt(timing.oaRequiredForDP)}</span>
-                </div>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                {([
+                  ["可用于买房的现金", cashSavings, setCashSavings, "cashSavings"],
+                  ["等待期间每月存现金", monthlyCashSaving, setMonthlyCashSaving, "monthlyCashSaving"],
+                  ["月供最多愿付现金", maxMonthlyCash, setMaxMonthlyCash, "maxMonthlyCash"],
+                ] as const).map(([label, value, set, key]) => (
+                  <label key={key} className="flex flex-col gap-1 text-xs text-slate-400">
+                    {label}
+                    <input type="number" min={0} value={value} className={inputCls}
+                      onChange={(e) => { const v = Math.max(0, Number(e.target.value)); set(v); update(key, v); }} />
+                  </label>
+                ))}
               </div>
 
-              {/* Recommendation */}
-              <div className={`rounded-xl px-4 py-3 text-sm ${
-                timing.yearsToOASufficient === 0
-                  ? "bg-green-900/30 border border-green-700 text-green-200"
-                  : timing.yearsToOASufficient === null
-                    ? "bg-red-900/20 border border-red-800 text-red-300"
-                    : "bg-amber-900/20 border border-amber-800 text-amber-200"
+              <div className={`rounded-xl border px-4 py-3 text-sm ${
+                timing.yearsToBuy === 0
+                  ? "bg-green-900/30 border-green-700 text-green-200"
+                  : timing.yearsToBuy === null
+                    ? "bg-red-900/20 border-red-800 text-red-300"
+                    : "bg-amber-900/20 border-amber-800 text-amber-200"
               }`}>
-                {timing.yearsToOASufficient === 0 && (
-                  <span>OA 余额已经足够支付 20% 首付，无需额外现金补缺。</span>
-                )}
-                {timing.yearsToOASufficient !== null && timing.yearsToOASufficient > 0 && (
-                  <span>
-                    <span className="font-bold">建议再等约 {timing.yearsToOASufficient} 年</span>后买房 —— 届时 OA 将足够支付全部 20% 首付（{fmt(timing.oaRequiredForDP)}），可节省签约时 {fmt(timing.oaRequiredForDP - currentOA)} 的现金压力。
-                  </span>
-                )}
-                {timing.yearsToOASufficient === null && (
-                  <span>
-                    以当前月薪 OA 贡献（{fmt(timing.scenarios[0].monthlyFromOA)}/月），OA <span className="font-bold">无法在 30 年内</span>累积到足够支付 20% 首付（{fmt(timing.oaRequiredForDP)}）。建议提高月薪或考虑现金补足。
-                  </span>
+                <p className="font-bold">
+                  {timing.yearsToBuy === 0 && "现在的首付和月供都负担得起"}
+                  {timing.yearsToBuy === null && "以目前的收入和储蓄，65 岁前都买不起这个价位"}
+                  {!!timing.yearsToBuy && `约 ${timing.yearsToBuy} 年后（${age + timing.yearsToBuy} 岁）才负担得起`}
+                </p>
+                {timing.yearsToBuy !== 0 && (
+                  <p className="text-xs mt-1">
+                    {affordableNow > 0
+                      ? `现在就能负担的房价上限约 ${fmt(affordableNow)}（同样身份与套数）。`
+                      : "目前的现金还不够支付任何价位的首付和印花税。"}
+                  </p>
                 )}
               </div>
 
-              {/* Scenario table */}
-              <div>
-                <p className="text-xs text-slate-400 mb-2">如果你在 N 年后买房（首付现金压力对比）</p>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-xs text-left">
-                    <thead>
-                      <tr className="text-slate-500 border-b border-slate-700">
-                        <th className="pb-1.5 pr-3 font-normal">买房时间</th>
-                        <th className="pb-1.5 pr-3 font-normal text-right">OA 余额</th>
-                        <th className="pb-1.5 pr-3 font-normal text-right">OA 付首付</th>
-                        <th className="pb-1.5 pr-3 font-normal text-right">现金补缺</th>
-                        <th className="pb-1.5 font-normal text-right">签约总现金</th>
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs text-right whitespace-nowrap">
+                  <thead>
+                    <tr className="text-slate-500 border-b border-slate-700">
+                      {["买房时间", "可贷款", "月供", "其中现金", "需要现金", "届时现金"].map((h, i) => (
+                        <th key={h} className={`pb-1.5 pr-3 font-normal ${i === 0 ? "text-left" : i === 3 ? "hidden md:table-cell" : ""}`}>{h}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {timing.scenarios.map((s) => (
+                      <tr key={s.yearsFromNow}
+                        className={`border-b border-slate-800 ${s.feasible ? "text-green-300" : "text-slate-400"}`}>
+                        <td className="py-1.5 pr-3 font-medium text-left">
+                          {s.yearsFromNow === 0 ? "现在" : `+${s.yearsFromNow} 年`}{s.feasible && " ✓"}
+                        </td>
+                        <td className="py-1.5 pr-3">{fmt(s.loanAmount)}</td>
+                        <td className="py-1.5 pr-3">{fmt(s.monthlyMortgage)}</td>
+                        <td className="py-1.5 pr-3 hidden md:table-cell">{fmt(s.monthlyFromCash)}</td>
+                        <td className="py-1.5 pr-3">{fmt(s.cashNeeded)}</td>
+                        <td className="py-1.5 pr-3">{fmt(s.cashAvailable)}</td>
                       </tr>
-                    </thead>
-                    <tbody>
-                      {timing.scenarios.map((s) => {
-                        const isReady = s.oaForDP >= timing.oaRequiredForDP;
-                        const isNow = s.yearsFromNow === 0;
-                        return (
-                          <tr key={s.yearsFromNow}
-                            className={`border-b border-slate-800 ${isReady ? "text-green-300" : isNow ? "text-slate-200" : "text-slate-400"}`}>
-                            <td className="py-1.5 pr-3 font-medium">
-                              {s.yearsFromNow === 0 ? "现在" : `+${s.yearsFromNow} 年`}
-                              {isReady && <span className="ml-1 text-green-400">✓</span>}
-                            </td>
-                            <td className="py-1.5 pr-3 text-right">{fmt(s.oaAtThat)}</td>
-                            <td className="py-1.5 pr-3 text-right">{fmt(s.oaForDP)}</td>
-                            <td className={`py-1.5 pr-3 text-right ${s.cashForDP > 0 ? "text-amber-400" : "text-green-400"}`}>
-                              {s.cashForDP > 0 ? fmt(s.cashForDP) : "—"}
-                            </td>
-                            <td className="py-1.5 text-right font-semibold">{fmt(s.totalCashUpfront)}</td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-                <p className="text-[10px] text-slate-600 mt-1.5">
-                  签约总现金 = 5% 强制现金首付 + 20% 现金补缺 + BSD/ABSD 印花税。每月月供金额不变（贷款 75%）。
-                </p>
+                    ))}
+                  </tbody>
+                </table>
               </div>
+              <p className="text-[10px] text-slate-600">
+                假设薪水、房价和利率不变，现金储蓄不计利息，贷款在 65 岁前还清。需要现金 = 印花税 + 5% 现金首付 + 贷款与 OA 仍不够的部分。
+              </p>
             </div>
           )}
 

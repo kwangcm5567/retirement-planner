@@ -32,8 +32,9 @@ import { calculateCPFMonthly } from "@/lib/cpf";
 import CPFPanel from "@/components/CPFPanel";
 import CashFlowPanel from "@/components/CashFlowPanel";
 import PropertyCalcPanel from "@/components/PropertyCalcPanel";
+import VehicleCalcPanel from "@/components/VehicleCalcPanel";
 import ProgressPanel from "@/components/ProgressPanel";
-import type { MonthlyExpenses } from "@/lib/cashFlow";
+import { computeCashFlow, type MonthlyExpenses } from "@/lib/cashFlow";
 import type { PathKey } from "@/lib/retirement";
 
 type Tab =
@@ -44,6 +45,7 @@ type Tab =
   | "income"
   | "cashflow"
   | "property"
+  | "vehicle"
   | "cpf"
   | "progress"
   | "stocks"
@@ -60,6 +62,7 @@ const TABS: { id: Tab; label: string; icon: string }[] = [
   { id: "income",      label: "收入",     icon: "💰" },
   { id: "cashflow",    label: "现金流",   icon: "💵" },
   { id: "property",    label: "买房",     icon: "🏠" },
+  { id: "vehicle",     label: "买车",     icon: "🏍️" },
   { id: "cpf",         label: "CPF",      icon: "🏛️" },
   { id: "progress",    label: "进度",     icon: "📅" },
   { id: "stocks",      label: "选股",     icon: "📈" },
@@ -248,6 +251,11 @@ export default function Home() {
     if (state.mode === "maximize") return state.achievableResult?.sweet.path.monthlyPassiveIncome ?? 0;
     return Math.round((targetNestEgg * 0.04) / 12);
   }, [state, recommendedPath, targetNestEgg]);
+
+  const cashFlow = useMemo(() => {
+    if (!state) return null;
+    return computeCashFlow(state.inputs.currentAge, state.inputs.monthlySalary, state.expenses);
+  }, [state]);
 
   const actionPlan = useMemo(() => {
     if (!state?.inputs || !recommendedPath) return null;
@@ -487,10 +495,21 @@ export default function Home() {
                   )}
 
                   {/* Property Calculator */}
-                  {activeTab === "property" && (
+                  {activeTab === "property" && cashFlow && (
                     <PropertyCalcPanel
                       age={state.inputs.currentAge}
                       monthlySalary={state.inputs.monthlySalary}
+                      currentAssets={state.inputs.currentAssets}
+                      existingDebtMonthly={state.expenses.installments}
+                      availableMonthly={cashFlow.availableForSavings}
+                    />
+                  )}
+
+                  {/* Motorcycle vs car */}
+                  {activeTab === "vehicle" && cashFlow && (
+                    <VehicleCalcPanel
+                      takeHome={cashFlow.takeHome}
+                      monthlyExpenses={cashFlow.totalExpenses}
                     />
                   )}
 

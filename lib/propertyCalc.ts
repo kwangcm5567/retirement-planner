@@ -52,6 +52,29 @@ export function monthlyMortgagePayment(
   return Math.round(principal * r * Math.pow(1 + r, n) / (Math.pow(1 + r, n) - 1));
 }
 
+export const TDSR_LIMIT = 0.55;
+// MAS stress-tests residential loans at no less than 4%
+const TDSR_RATE_FLOOR = 0.04;
+const MAX_LOAN_END_AGE = 65;
+
+export function loanFromPayment(payment: number, annualRate: number, tenureYears: number): number {
+  if (payment <= 0 || tenureYears <= 0) return 0;
+  const r = annualRate / 12;
+  const n = tenureYears * 12;
+  if (r < 1e-9) return Math.floor(payment * n);
+  return Math.floor(payment * (1 - Math.pow(1 + r, -n)) / r);
+}
+
+export function maxLoanByTDSR(
+  monthlySalary: number, existingDebtMonthly: number, annualRate: number, tenureYears: number
+): number {
+  return loanFromPayment(
+    monthlySalary * TDSR_LIMIT - existingDebtMonthly,
+    Math.max(annualRate, TDSR_RATE_FLOOR),
+    tenureYears
+  );
+}
+
 // ── Main calculation ──────────────────────────────────────────────────────────
 
 export interface PropertyCalcInputs {
@@ -63,6 +86,7 @@ export interface PropertyCalcInputs {
   annualInterestRate: number; // e.g. 0.035
   citizenshipStatus: "citizen" | "pr" | "foreigner";
   propertyCount: 1 | 2 | 3;
+  existingDebtMonthly: number; // car / personal loan instalments, counted in TDSR
 }
 
 export interface OAProjectionPoint {
@@ -94,7 +118,7 @@ export interface PropertyCalcResult {
 
   // Affordability
   takeHome: number;
-  tdsrPct: number;              // mortgage / gross salary (limit 55%)
+  tdsrPct: number;              // (stress-rate mortgage + other debt) / gross salary
   tdsrBreached: boolean;
   mortgageTakeHomePct: number;  // cash mortgage / take-home
 
@@ -112,6 +136,7 @@ export function calculatePropertyPurchase(
   const {
     purchasePrice, currentOA, age, monthlySalary,
     loanTenureYears, annualInterestRate, citizenshipStatus, propertyCount,
+    existingDebtMonthly,
   } = inputs;
 
   const bsd = calculateBSD(purchasePrice);
@@ -136,8 +161,11 @@ export function calculatePropertyPurchase(
   const monthlyFromOA = Math.min(monthlyMortgage, monthlyOAContrib);
   const monthlyFromCash = monthlyMortgage - monthlyFromOA;
 
-  const tdsrPct = monthlySalary > 0 ? monthlyMortgage / monthlySalary : 0;
-  const tdsrBreached = tdsrPct > 0.55;
+  const stressMortgage = monthlyMortgagePayment(
+    loanAmount, Math.max(annualInterestRate, TDSR_RATE_FLOOR), loanTenureYears
+  );
+  const tdsrPct = monthlySalary > 0 ? (stressMortgage + existingDebtMonthly) / monthlySalary : 0;
+  const tdsrBreached = tdsrPct > TDSR_LIMIT;
   const mortgageTakeHomePct = takeHome > 0 ? monthlyFromCash / takeHome : 0;
 
   // OA projection over loan tenure (monthly compounding at 2.5%)
@@ -169,101 +197,99 @@ export function calculatePropertyPurchase(
 
 // ── Buy-timing analysis ───────────────────────────────────────────────────────
 
-// OA balance after n months of contributions (2.5% annual, monthly compounding)
 function oaFV(currentOA: number, monthlyContrib: number, months: number): number {
   const r = 0.025 / 12;
-  if (r < 1e-9) return currentOA + monthlyContrib * months;
-  return currentOA * Math.pow(1 + r, months) +
-    monthlyContrib * (Math.pow(1 + r, months) - 1) / r;
+  const growth = Math.pow(1 + r, months);
+  return currentOA * growth + monthlyContrib * (growth - 1) / r;
 }
 
-// Months until OA reaches target (analytical solution, falls back to search)
-function monthsUntilOA(currentOA: number, monthlyContrib: number, target: number): number | null {
-  if (currentOA >= target) return 0;
-  if (monthlyContrib <= 0) return null; // will never reach
-  const r = 0.025 / 12;
-  // (OA + contrib/r)(1+r)^n = target + contrib/r
-  const A = currentOA + monthlyContrib / r;
-  const B = target + monthlyContrib / r;
-  if (A <= 0) return null;
-  const n = Math.log(B / A) / Math.log(1 + r);
-  return n < 0 ? 0 : Math.ceil(n);
+export interface BuyTimingInputs extends PropertyCalcInputs {
+  cashSavings: number;
+  monthlyCashSaving: number;
+  maxMonthlyCash: number; // most cash the buyer will put toward the instalment
 }
 
 export interface BuyTimingScenario {
   yearsFromNow: number;
-  oaAtThat: number;
-  oaForDP: number;
-  cashForDP: number;    // cash still needed for 20%
-  totalCashUpfront: number; // cash for 5% + remaining + stamp duty
+  tenureYears: number;
+  loanAmount: number;
   monthlyMortgage: number;
-  monthlyFromOA: number;
   monthlyFromCash: number;
-  mortgageTakeHomePct: number;
-  tdsrBreached: boolean;
+  oaAvailable: number;
+  cashNeeded: number;
+  cashAvailable: number;
+  feasible: boolean;
 }
 
 export interface BuyTimingResult {
-  monthsToOASufficient: number | null; // months until OA covers full 20%
-  yearsToOASufficient: number | null;
-  oaRequiredForDP: number;
-  oaProgressPct: number; // currentOA / required, capped at 100
+  yearsToBuy: number | null; // null = not reachable before the loan must end at 65
   scenarios: BuyTimingScenario[];
 }
 
-export function computeBuyTiming(inputs: PropertyCalcInputs): BuyTimingResult {
-  const { purchasePrice, currentOA, age, monthlySalary, loanTenureYears,
-    annualInterestRate, citizenshipStatus, propertyCount } = inputs;
+// The loan is sized to what the buyer can service, so a longer wait helps by
+// growing the down payment instead of leaving the instalment unchanged.
+export function buyScenario(inputs: BuyTimingInputs, yearsFromNow: number): BuyTimingScenario {
+  const {
+    purchasePrice, currentOA, age, monthlySalary, loanTenureYears, annualInterestRate,
+    citizenshipStatus, propertyCount, existingDebtMonthly,
+    cashSavings, monthlyCashSaving, maxMonthlyCash,
+  } = inputs;
 
-  const { bsd, absd } = {
-    bsd: calculateBSD(purchasePrice),
-    absd: calculateABSD(purchasePrice, citizenshipStatus, propertyCount),
-  };
-  const totalStampDuty = bsd + absd;
+  const tenureYears = Math.max(0, Math.min(loanTenureYears, MAX_LOAN_END_AGE - age - yearsFromNow));
+  let oaAvailable = currentOA;
+  for (let y = 0; y < yearsFromNow; y++) {
+    oaAvailable = oaFV(oaAvailable, calculateCPFMonthly(age + y, monthlySalary).toOA, 12);
+  }
+  oaAvailable = Math.round(oaAvailable);
+  const cashAvailable = Math.round(cashSavings + monthlyCashSaving * 12 * yearsFromNow);
 
-  const loanAmount = Math.round(purchasePrice * 0.75);
-  const minCashDP = Math.round(purchasePrice * 0.05);
-  const oaRequiredForDP = Math.round(purchasePrice * 0.20);
+  const oaContrib = calculateCPFMonthly(age + yearsFromNow, monthlySalary).toOA;
+  const loanAmount = Math.max(0, Math.min(
+    Math.round(purchasePrice * 0.75),
+    maxLoanByTDSR(monthlySalary, existingDebtMonthly, annualInterestRate, tenureYears),
+    loanFromPayment(oaContrib + maxMonthlyCash, annualInterestRate, tenureYears),
+  ));
+  const monthlyMortgage = loanAmount > 0
+    ? monthlyMortgagePayment(loanAmount, annualInterestRate, tenureYears) : 0;
 
-  const monthlyMortgage = monthlyMortgagePayment(loanAmount, annualInterestRate, loanTenureYears);
-  const cpf = calculateCPFMonthly(age, monthlySalary);
-  const monthlyOAContrib = cpf.toOA;
-  const { takeHome } = cpf;
-  const tdsrBreached = monthlySalary > 0 && monthlyMortgage / monthlySalary > 0.55;
-
-  const monthsNeeded = monthsUntilOA(currentOA, monthlyOAContrib, oaRequiredForDP);
-  const yearsToOASufficient = monthsNeeded === null ? null : Math.ceil(monthsNeeded / 12);
-
-  const SCENARIO_YEARS = [0, 1, 2, 3, 5, 7, 10];
-  const scenarios: BuyTimingScenario[] = SCENARIO_YEARS.map((y) => {
-    const oaAtThat = Math.round(oaFV(currentOA, monthlyOAContrib, y * 12));
-    const oaForDP = Math.min(oaAtThat, oaRequiredForDP);
-    const cashForDP = oaRequiredForDP - oaForDP;
-    const totalCashUpfront = minCashDP + cashForDP + totalStampDuty;
-
-    const monthlyFromOA = Math.min(monthlyMortgage, monthlyOAContrib);
-    const monthlyFromCash = monthlyMortgage - monthlyFromOA;
-    const mortgageTakeHomePct = takeHome > 0 ? monthlyFromCash / takeHome : 0;
-
-    return {
-      yearsFromNow: y,
-      oaAtThat,
-      oaForDP,
-      cashForDP,
-      totalCashUpfront,
-      monthlyMortgage,
-      monthlyFromOA,
-      monthlyFromCash,
-      mortgageTakeHomePct,
-      tdsrBreached,
-    };
-  });
+  const stampDuty = calculateBSD(purchasePrice)
+    + calculateABSD(purchasePrice, citizenshipStatus, propertyCount);
+  const minCash = Math.round(purchasePrice * 0.05);
+  const cashNeeded = stampDuty + minCash
+    + Math.max(0, purchasePrice - loanAmount - minCash - oaAvailable);
 
   return {
-    monthsToOASufficient: monthsNeeded,
-    yearsToOASufficient,
-    oaRequiredForDP,
-    oaProgressPct: Math.min(100, Math.round((currentOA / Math.max(oaRequiredForDP, 1)) * 100)),
-    scenarios,
+    yearsFromNow, tenureYears, loanAmount, monthlyMortgage,
+    monthlyFromCash: Math.max(0, monthlyMortgage - oaContrib),
+    oaAvailable, cashNeeded, cashAvailable,
+    feasible: cashAvailable >= cashNeeded,
   };
+}
+
+export function computeBuyTiming(inputs: BuyTimingInputs): BuyTimingResult {
+  let yearsToBuy: number | null = null;
+  for (let y = 0; y < MAX_LOAN_END_AGE - inputs.age; y++) {
+    if (buyScenario(inputs, y).feasible) {
+      yearsToBuy = y;
+      break;
+    }
+  }
+  const years = new Set([0, 1, 3, 5, 7, 10, 15]);
+  if (yearsToBuy !== null) years.add(yearsToBuy);
+  return {
+    yearsToBuy,
+    scenarios: [...years].sort((a, b) => a - b).map((y) => buyScenario(inputs, y)),
+  };
+}
+
+// Highest price (to the nearest $10k) that can be bought today
+export function maxAffordablePriceNow(inputs: BuyTimingInputs): number {
+  let best = 0;
+  let hi = 1000; // in $10k units
+  while (best < hi) {
+    const mid = Math.ceil((best + hi) / 2);
+    if (buyScenario({ ...inputs, purchasePrice: mid * 10_000 }, 0).feasible) best = mid;
+    else hi = mid - 1;
+  }
+  return best * 10_000;
 }
