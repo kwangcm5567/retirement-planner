@@ -97,7 +97,7 @@ function PathCard({
         <>
           {/* Monthly savings needed */}
           <div className="rounded-xl bg-slate-800 px-4 py-3">
-            <p className="text-xs text-slate-500 mb-0.5">每月需存入</p>
+            <p className="text-xs text-slate-500 mb-0.5">每月需存入（第一年）</p>
             <p className="text-2xl font-bold" style={{ color: path.color }}>
               {fmt(path.monthlySavingsNeeded)}
             </p>

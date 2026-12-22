@@ -5,6 +5,8 @@ import {
   getCPFAllocation,
   projectCPFSA,
   OW_CEILING_MONTHLY,
+  getFRS,
+  getERS,
 } from "../lib/cpf";
 
 describe("CPF rates by age", () => {
@@ -15,16 +17,18 @@ describe("CPF rates by age", () => {
     expect(rates.total).toBe(0.37);
   });
 
-  it("age 56-60: employee 13%, employer 15%", () => {
-    const rates = getCPFRates(57);
-    expect(rates.employee).toBe(0.13);
-    expect(rates.employer).toBe(0.15);
+  it("senior rates follow the calendar year", () => {
+    expect(getCPFRates(57, 2026)).toEqual({ employee: 0.18, employer: 0.16, total: 0.34 });
+    expect(getCPFRates(57, 2027)).toEqual({ employee: 0.19, employer: 0.165, total: 0.355 });
+    expect(getCPFRates(63, 2026).total).toBe(0.25);
+    expect(getCPFRates(63, 2027).total).toBe(0.26);
   });
 
-  it("age 61-65: employee 7.5%, employer 9%", () => {
-    const rates = getCPFRates(63);
-    expect(rates.employee).toBeCloseTo(0.075);
-    expect(rates.employer).toBe(0.09);
+  it("wage ceiling and retirement sums", () => {
+    expect(OW_CEILING_MONTHLY).toBe(8000);
+    expect(getFRS(2026)).toBe(220_400);
+    expect(getFRS(2027)).toBe(228_200);
+    expect(getERS(2027)).toBe(456_400);
   });
 });
 
@@ -51,7 +55,7 @@ describe("calculateCPFMonthly", () => {
     expect(result.employerContrib).toBe(Math.round(5000 * 0.17));
   });
 
-  it("salary above OW ceiling: capped at $7,400", () => {
+  it("salary above OW ceiling: capped", () => {
     const result = calculateCPFMonthly(30, 10000);
     expect(result.cappedWage).toBe(OW_CEILING_MONTHLY);
     expect(result.employeeContrib).toBe(Math.round(OW_CEILING_MONTHLY * 0.20));

@@ -1,4 +1,4 @@
-import { calculateCPFMonthly } from "./cpf";
+import { calculateCPFMonthly, currentYear, getERS, getFRS } from "./cpf";
 
 export interface MonthlyExpenses {
   rent: number;        // housing: rent or mortgage
@@ -63,11 +63,13 @@ export function projectCPFBalances(
   retirementAge: number,
   monthlySalary: number,
   monthlyVoluntarySA = 0,
+  salaryGrowth = 0,
 ): CPFBalancePoint[] {
   const OA_RATE = 0.025;
   const SA_RATE = 0.04;
   const MA_RATE = 0.04;
-  const FRS = 213000;
+  const year = currentYear();
+  const FRS = getFRS(year);
 
   const points: CPFBalancePoint[] = [];
   let oa = currentOA;
@@ -81,11 +83,11 @@ export function projectCPFBalances(
       total: Math.round(oa + sa + ma),
     });
 
-    const cpf = calculateCPFMonthly(age + y, monthlySalary);
+    const cpf = calculateCPFMonthly(age + y, monthlySalary * Math.pow(1 + salaryGrowth, y), year + y);
     const annualSATopup = Math.min(monthlyVoluntarySA * 12, Math.max(0, FRS - sa));
 
     oa = oa * (1 + OA_RATE) + cpf.toOA * 12;
-    sa = Math.min(sa * (1 + SA_RATE) + cpf.toSA * 12 + annualSATopup, FRS * 1.5);
+    sa = Math.min(sa * (1 + SA_RATE) + cpf.toSA * 12 + annualSATopup, getERS(year));
     ma = ma * (1 + MA_RATE) + cpf.toMA * 12;
   }
 

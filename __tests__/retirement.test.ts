@@ -62,8 +62,8 @@ describe("calculate()", () => {
     const result = calculate(BASE_INPUTS);
     const path = result.paths[1]; // moderate
     if (!path.salaryBreakdown) return;
-    // CPF employee for age 30: 20% of min(8000, 7400) = 1480
-    // takeHome ≈ 8000 - 1480 = 6520
+    // CPF employee for age 30: 20% of min(8000, 8000) = 1600
+    // takeHome = 8000 - 1600 = 6400
     // savingsRate = monthlySavingsNeeded / takeHome, NOT / 8000
     const sb = path.salaryBreakdown;
     expect(sb.takeHome).toBeGreaterThan(0);
@@ -123,8 +123,8 @@ describe("calculateAchievable()", () => {
 
   it("monthlySavings in scenarios is based on take-home, not gross salary", () => {
     const result = calculateAchievable(30, 55, 50000, 8000, { stocks: 0, options: 0, funds: 0, cash: 0 });
-    // For age 30: CPF employee = 20% of min(8000, 7400) = 1480; takeHome ≈ 6520
-    // 10% scenario: monthlySavings ≈ 652, NOT 800 (10% of gross)
+    // For age 30: CPF employee = 20% of min(8000, 8000) = 1600; takeHome = 6400
+    // 10% scenario: monthlySavings = 640, NOT 800 (10% of gross)
     const tenPct = result.scenarios.find((s) => s.savingsRate === 0.1)!;
     expect(tenPct.monthlySavings).toBeLessThan(8000 * 0.1); // less than gross-based
     expect(tenPct.monthlySavings).toBeGreaterThan(0);

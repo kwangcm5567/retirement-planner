@@ -9,8 +9,11 @@ import {
   calculatePropertyPurchase,
   computeBuyTiming,
   maxAffordablePriceNow,
+  HDB_LOAN_RATE,
   type BuyTimingInputs,
+  type PropertyType,
 } from "@/lib/propertyCalc";
+import { computePurchaseImpact, type RetirementPlan } from "@/lib/purchaseImpact";
 import { fmt } from "@/lib/retirement";
 
 const LS_KEY = "propertyCalcData";
@@ -30,6 +33,12 @@ type Saved = {
   annualInterestRate: number;
   citizenshipStatus: "citizen" | "pr" | "foreigner";
   propertyCount: 1 | 2 | 3;
+  propertyType: PropertyType;
+  loanType: "bank" | "hdb";
+  isFamily: boolean;
+  largeFlat: boolean;
+  coBuyerSalary: number;
+  priceGrowth: number;
   cashSavings: number;
   monthlyCashSaving: number;
   maxMonthlyCash: number;
@@ -61,16 +70,40 @@ function Row({
   );
 }
 
+function Choice<T extends string>({ label, value, options, onChange }: {
+  label: string; value: T; options: [T, string][]; onChange: (v: T) => void;
+}) {
+  return (
+    <div className="flex flex-col gap-1">
+      <span className="text-xs text-slate-400">{label}</span>
+      <div className="flex rounded-xl overflow-hidden border border-slate-700">
+        {options.map(([v, text], i) => (
+          <button key={v} type="button" onClick={() => onChange(v)}
+            className={`flex-1 py-2 text-xs font-semibold transition ${i > 0 ? "border-l border-slate-700" : ""} ${
+              value === v ? "bg-blue-600 text-white" : "bg-slate-800 text-slate-400 hover:text-white"
+            }`}>
+            {text}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 interface Props {
   age: number;
   monthlySalary: number;
   currentAssets: number;
   existingDebtMonthly: number;
   availableMonthly: number;
+  monthlyRent: number;
+  salaryGrowth: number;
+  plan: RetirementPlan;
 }
 
 export default function PropertyCalcPanel({
   age, monthlySalary, currentAssets, existingDebtMonthly, availableMonthly,
+  monthlyRent, salaryGrowth, plan,
 }: Props) {
   const saved = useMemo(() => getSaved(), []);
 
@@ -80,6 +113,12 @@ export default function PropertyCalcPanel({
   const [interestRate, setInterestRate] = useState(saved.annualInterestRate ?? 0.035);
   const [citizenship, setCitizenship] = useState<"citizen" | "pr" | "foreigner">(saved.citizenshipStatus ?? "citizen");
   const [propCount, setPropCount] = useState<1 | 2 | 3>(saved.propertyCount ?? 1);
+  const [propertyType, setPropertyType] = useState<PropertyType>(saved.propertyType ?? "private");
+  const [loanType, setLoanType] = useState<"bank" | "hdb">(saved.loanType ?? "hdb");
+  const [isFamily, setIsFamily] = useState(saved.isFamily ?? true);
+  const [largeFlat, setLargeFlat] = useState(saved.largeFlat ?? false);
+  const [coBuyerSalary, setCoBuyerSalary] = useState(saved.coBuyerSalary ?? 0);
+  const [priceGrowth, setPriceGrowth] = useState(saved.priceGrowth ?? 0.03);
   const [cashSavings, setCashSavings] = useState(saved.cashSavings ?? currentAssets);
   const [monthlyCashSaving, setMonthlyCashSaving] = useState(saved.monthlyCashSaving ?? Math.round(availableMonthly / 2));
   const [maxMonthlyCash, setMaxMonthlyCash] = useState(saved.maxMonthlyCash ?? Math.round(availableMonthly / 2));
@@ -91,6 +130,7 @@ export default function PropertyCalcPanel({
   const inputs: BuyTimingInputs | null = useMemo(() => {
     if (!purchasePrice || purchasePrice <= 0) return null;
     return {
+      propertyType, loanType, isFamily, largeFlat, coBuyerSalary, salaryGrowth, priceGrowth,
       purchasePrice,
       currentOA,
       age,
@@ -105,11 +145,25 @@ export default function PropertyCalcPanel({
       maxMonthlyCash,
     };
   }, [purchasePrice, currentOA, age, monthlySalary, loanTenure, interestRate, citizenship, propCount,
-    existingDebtMonthly, cashSavings, monthlyCashSaving, maxMonthlyCash]);
+    existingDebtMonthly, cashSavings, monthlyCashSaving, maxMonthlyCash,
+    propertyType, loanType, isFamily, largeFlat, coBuyerSalary, salaryGrowth, priceGrowth]);
 
   const result = useMemo(() => inputs ? calculatePropertyPurchase(inputs) : null, [inputs]);
   const timing = useMemo(() => inputs ? computeBuyTiming(inputs) : null, [inputs]);
   const affordableNow = useMemo(() => inputs ? maxAffordablePriceNow(inputs) : 0, [inputs]);
+
+  const buyYear = timing?.scenarios.find((s) => s.yearsFromNow === timing.yearsToBuy);
+  const impact = useMemo(() => {
+    if (!buyYear) return null;
+    const start = buyYear.yearsFromNow * 12;
+    return computePurchaseImpact(plan, [
+      { fromMonth: start, toMonth: start + 1, monthly: buyYear.cashNeeded },
+      { fromMonth: start, toMonth: start + buyYear.tenureYears * 12, monthly: buyYear.monthlyFromCash },
+      { fromMonth: start, toMonth: Infinity, monthly: -monthlyRent },
+    ]);
+  }, [buyYear, plan, monthlyRent]);
+
+  const isHDB = propertyType !== "private";
 
   const inputCls = "rounded-lg bg-slate-800 border border-slate-700 px-3 py-2 text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 w-full";
 
@@ -118,8 +172,29 @@ export default function PropertyCalcPanel({
       <div>
         <h2 className="text-lg font-semibold text-white">买房计算器</h2>
         <p className="text-xs text-slate-500 mt-0.5">
-          新加坡私宅银行贷款规则 · 首付现金/OA分摊 · BSD/ABSD · TDSR · 月供占比
+          私宅与 HDB · 首付现金/OA 分摊 · 印花税 · 津贴 · TDSR/MSR
         </p>
+      </div>
+
+      <div className="flex flex-col gap-3">
+        <Choice label="房产类型" value={propertyType}
+          options={[["private", "私宅"], ["hdb_resale", "HDB 转售"], ["hdb_bto", "HDB BTO"]]}
+          onChange={(v) => { setPropertyType(v); update("propertyType", v); }} />
+        {isHDB && (
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <Choice label="贷款" value={loanType}
+              options={[["hdb", "HDB 贷款"], ["bank", "银行贷款"]]}
+              onChange={(v) => { setLoanType(v); update("loanType", v); }} />
+            <Choice label="申请方式" value={isFamily ? "family" : "single"}
+              options={[["family", "家庭"], ["single", "单身"]]}
+              onChange={(v) => { setIsFamily(v === "family"); update("isFamily", v === "family"); }} />
+            {propertyType === "hdb_resale" && (
+              <Choice label="户型（影响津贴）" value={largeFlat ? "large" : "small"}
+                options={[["small", "4 房或以下"], ["large", "5 房或以上"]]}
+                onChange={(v) => { setLargeFlat(v === "large"); update("largeFlat", v === "large"); }} />
+            )}
+          </div>
+        )}
       </div>
 
       {/* ── Inputs ── */}
@@ -133,19 +208,32 @@ export default function PropertyCalcPanel({
           <label className="text-xs text-slate-400">当前 CPF OA 余额 (SGD)</label>
           <input type="number" value={currentOA} className={inputCls} placeholder="0"
             onChange={(e) => { setCurrentOA(Number(e.target.value)); update("currentOA", Number(e.target.value)); }} />
-          <span className="text-[10px] text-slate-600">可从 myCPF 查看</span>
+          <span className="text-[10px] text-slate-600">可从 myCPF 查看；共同买家的 OA 也加进来</span>
+        </div>
+        <div className="flex flex-col gap-1">
+          <label className="text-xs text-slate-400">共同买家月薪（税前，没有填 0）</label>
+          <input type="number" min={0} value={coBuyerSalary} className={inputCls}
+            onChange={(e) => { const v = Math.max(0, Number(e.target.value)); setCoBuyerSalary(v); update("coBuyerSalary", v); }} />
+        </div>
+        <div className="flex flex-col gap-1">
+          <label className="text-xs text-slate-400">预计房价每年涨 %</label>
+          <input type="number" step={0.5} value={Number((priceGrowth * 100).toFixed(2))} className={inputCls}
+            onChange={(e) => { const v = Number(e.target.value) / 100; setPriceGrowth(v); update("priceGrowth", v); }} />
         </div>
         <div className="flex flex-col gap-1">
           <label className="text-xs text-slate-400">贷款年限</label>
           <input type="number" value={loanTenure} min={5} max={30} className={inputCls}
             onChange={(e) => { setLoanTenure(Number(e.target.value)); update("loanTenureYears", Number(e.target.value)); }} />
-          <span className="text-[10px] text-slate-600">最长 30 年（且不超过 65 岁）</span>
+          <span className="text-[10px] text-slate-600">最长 {isHDB ? 25 : 30} 年，且 65 岁前还清</span>
         </div>
         <div className="flex flex-col gap-1">
           <label className="text-xs text-slate-400">年利率（如 3.5 = 3.5%）</label>
-          <input type="number" value={Number((interestRate * 100).toFixed(2))} step={0.1} className={inputCls}
-            onChange={(e) => { const v = Number(e.target.value) / 100; setInterestRate(v); update("annualInterestRate", v); }} />
-          <span className="text-[10px] text-slate-600">当前浮动利率约 3–4%，固定期约 3.3%</span>
+          {isHDB && loanType === "hdb" ? (
+            <p className="py-2 text-sm text-white">{(HDB_LOAN_RATE * 100).toFixed(1)}%（HDB 贷款固定按 CPF OA 利率 + 0.1%）</p>
+          ) : (
+            <input type="number" value={Number((interestRate * 100).toFixed(2))} step={0.1} className={inputCls}
+              onChange={(e) => { const v = Number(e.target.value) / 100; setInterestRate(v); update("annualInterestRate", v); }} />
+          )}
         </div>
       </div>
 
@@ -183,10 +271,19 @@ export default function PropertyCalcPanel({
 
       {result && (
         <>
-          {/* TDSR warning */}
-          {result.tdsrBreached && (
+          {result.issues.length > 0 && (
             <div className="rounded-xl border border-red-800 bg-red-900/20 px-4 py-3 text-xs text-red-300">
-              <span className="font-bold text-red-200">⚠ TDSR 超标：</span> 按 MAS 压力测试利率（至少 4%）加上现有分期 {fmt(existingDebtMonthly)}，每月债务占税前月薪 {(result.tdsrPct * 100).toFixed(0)}%，超过上限 55%。银行不会批足 75% 贷款，请看下方「买房时机分析」。
+              <p className="font-bold text-red-200">目前不符合资格</p>
+              {result.issues.map((x) => <p key={x}>{x}</p>)}
+            </div>
+          )}
+          {result.limitBreached && (
+            <div className="rounded-xl border border-red-800 bg-red-900/20 px-4 py-3 text-xs text-red-300">
+              <span className="font-bold text-red-200">贷不到 75%：</span>按 {(result.rules.stressRate * 100).toFixed(1)}% 的审批利率，
+              {result.rules.isHDB && `房贷占收入 ${(result.msrPct * 100).toFixed(0)}%（MSR 上限 30%）`}
+              {result.rules.isHDB && !result.rules.hdbLoan && "，"}
+              {!result.rules.hdbLoan && `总债务占收入 ${(result.tdsrPct * 100).toFixed(0)}%（TDSR 上限 55%）`}
+              。实际能贷多少请看下方「买房时机分析」。
             </div>
           )}
 
@@ -203,13 +300,13 @@ export default function PropertyCalcPanel({
                 label: "每月还款",
                 value: fmt(result.monthlyMortgage),
                 sub: `现金 ${fmt(result.monthlyFromCash)} + OA ${fmt(result.monthlyFromOA)}`,
-                warn: result.tdsrBreached,
+                warn: result.limitBreached,
               },
               {
-                label: "TDSR（占税前月薪）",
-                value: `${(result.tdsrPct * 100).toFixed(1)}%`,
-                sub: `银行上限 55%${result.tdsrBreached ? " ⚠ 超标" : " ✓"}`,
-                warn: result.tdsrBreached,
+                label: result.rules.isHDB ? "MSR（房贷占税前收入）" : "TDSR（债务占税前收入）",
+                value: `${((result.rules.isHDB ? result.msrPct : result.tdsrPct) * 100).toFixed(1)}%`,
+                sub: `上限 ${result.rules.isHDB ? 30 : 55}%`,
+                warn: result.limitBreached,
               },
               {
                 label: "月供现金占到手收入",
@@ -228,17 +325,22 @@ export default function PropertyCalcPanel({
 
           {/* ── Down payment breakdown ── */}
           <div className="rounded-xl bg-slate-800/60 border border-slate-700 px-4 py-2">
-            <p className="text-xs font-semibold text-slate-400 mb-1">首付明细（银行贷款 LTV 75%）</p>
+            <p className="text-xs font-semibold text-slate-400 mb-1">首付明细（{result.rules.hdbLoan ? "HDB" : "银行"}贷款 75%）</p>
             <Row label="房产价格" value={fmt(result.purchasePrice)} />
-            <Row label="银行贷款（75%）" value={fmt(result.loanAmount)} indent />
+            <Row label="贷款（75%）" value={fmt(result.loanAmount)} indent />
             <Row label="首付合计（25%）" value={fmt(result.minCashDP + result.remainingDP)} indent />
-            <Row label="最低现金首付（5%）" value={fmt(result.minCashDP)} indent sub="银行强制现金" />
+            {result.minCashDP > 0 && (
+              <Row label="最低现金首付（5%）" value={fmt(result.minCashDP)} indent sub="银行强制现金" />
+            )}
+            {result.grants > 0 && (
+              <Row label="CPF 购房津贴（估算）" value={fmt(result.grants)} indent accent sub="首次购屋的公民；存入 OA，用来付首付" />
+            )}
             <Row
-              label="剩余首付（20%）"
+              label="其余首付（OA / 津贴 / 现金）"
               value={fmt(result.remainingDP)}
               indent
               sub={result.oaUsedForDP > 0
-                ? `OA 支付 ${fmt(result.oaUsedForDP)}${result.cashForDP > 0 ? `，不足部分现金补 ${fmt(result.cashForDP)}` : " ✓ 全覆盖"}`
+                ? `OA 与津贴支付 ${fmt(result.oaUsedForDP)}${result.cashForDP > 0 ? `，不足部分现金补 ${fmt(result.cashForDP)}` : " ✓ 全覆盖"}`
                 : "OA 余额不足，全部现金支付"}
             />
           </div>
@@ -280,9 +382,9 @@ export default function PropertyCalcPanel({
             <div className="flex items-center justify-between mb-2">
               <p className="text-xs font-semibold text-slate-300">OA 余额预测（贷款期间）</p>
               <p className="text-[10px] text-slate-500">
-                {result.monthsOASustains !== null
+                {result.oaAfterDP <= 0 && result.monthlyFromCash > 0
                   ? "OA 没有余额，每月新增的 OA 全数用于月供"
-                  : "OA 贷款期间不会耗尽 ✓"}
+                  : "每月新增 OA 先付月供，剩下的留在 OA"}
               </p>
             </div>
             <ResponsiveContainer width="100%" height={200}>
@@ -328,14 +430,14 @@ export default function PropertyCalcPanel({
                 <p className="text-slate-600 text-[10px]">含印花税 {fmt(result.totalStampDuty)} + 现金首付 {fmt(result.minCashDP + result.cashForDP)}</p>
               </div>
               <div className="rounded-lg bg-slate-900/60 px-3 py-2">
-                <p className="text-slate-500 mb-0.5">OA 用于首付</p>
+                <p className="text-slate-500 mb-0.5">OA 与津贴用于首付</p>
                 <p className={`font-bold text-base ${result.oaUsedForDP > 0 ? "text-green-400" : "text-slate-500"}`}>
                   {result.oaUsedForDP > 0 ? fmt(result.oaUsedForDP) : "OA 余额不足"}
                 </p>
                 <p className="text-slate-600 text-[10px]">
                   {result.oaUsedForDP > 0
                     ? `OA 剩余 ${fmt(result.oaAfterDP)} 供月供使用`
-                    : `OA 余额 ${fmt(currentOA)}，需要 ${fmt(result.remainingDP)}`}
+                    : `OA 余额 ${fmt(currentOA)}`}
                 </p>
               </div>
               <div className="rounded-lg bg-slate-900/60 px-3 py-2">
@@ -353,7 +455,7 @@ export default function PropertyCalcPanel({
               <div>
                 <p className="text-sm font-semibold text-white">买房时机分析：等几年才供得起？</p>
                 <p className="text-[11px] text-slate-500 mt-0.5">
-                  贷款额按你供得起的月供和 TDSR 上限倒推，不足的部分用 OA 和现金补上
+                  贷款额按你供得起的月供和 {isHDB ? "MSR" : "TDSR"} 上限倒推，不足的部分用 OA{isHDB && "、津贴"}和现金补上
                 </p>
               </div>
 
@@ -380,14 +482,22 @@ export default function PropertyCalcPanel({
               }`}>
                 <p className="font-bold">
                   {timing.yearsToBuy === 0 && "现在的首付和月供都负担得起"}
-                  {timing.yearsToBuy === null && "以目前的收入和储蓄，65 岁前都买不起这个价位"}
+                  {timing.yearsToBuy === null && "以目前的条件，65 岁前都买不到这个价位"}
                   {!!timing.yearsToBuy && `约 ${timing.yearsToBuy} 年后（${age + timing.yearsToBuy} 岁）才负担得起`}
                 </p>
                 {timing.yearsToBuy !== 0 && (
                   <p className="text-xs mt-1">
                     {affordableNow > 0
                       ? `现在就能负担的房价上限约 ${fmt(affordableNow)}（同样身份与套数）。`
-                      : "目前的现金还不够支付任何价位的首付和印花税。"}
+                      : timing.scenarios[0].issues.length > 0
+                        ? timing.scenarios[0].issues.join("；")
+                        : "目前的现金还不够支付任何价位的首付和印花税。"}
+                  </p>
+                )}
+                {impact && (
+                  <p className="text-xs mt-1">
+                    对退休的影响：{impact.delayYears === null ? "推迟超过 40 年" : impact.delayYears === 0 ? "不会推迟" : `约推迟 ${impact.delayYears} 年`}
+                    （{monthlyRent > 0 ? `已扣掉省下的住房支出 ${fmt(monthlyRent)}/月，` : ""}不把房子当作可花的资产）。
                   </p>
                 )}
               </div>
@@ -396,8 +506,8 @@ export default function PropertyCalcPanel({
                 <table className="w-full text-xs text-right whitespace-nowrap">
                   <thead>
                     <tr className="text-slate-500 border-b border-slate-700">
-                      {["买房时间", "可贷款", "月供", "其中现金", "需要现金", "届时现金"].map((h, i) => (
-                        <th key={h} className={`pb-1.5 pr-3 font-normal ${i === 0 ? "text-left" : i === 3 ? "hidden md:table-cell" : ""}`}>{h}</th>
+                      {["买房时间", "房价", "可贷款", "月供", "需要现金", "届时现金"].map((h, i) => (
+                        <th key={h} className={`pb-1.5 pr-3 font-normal ${i === 0 ? "text-left" : i === 2 ? "hidden md:table-cell" : ""}`}>{h}</th>
                       ))}
                     </tr>
                   </thead>
@@ -408,9 +518,9 @@ export default function PropertyCalcPanel({
                         <td className="py-1.5 pr-3 font-medium text-left">
                           {s.yearsFromNow === 0 ? "现在" : `+${s.yearsFromNow} 年`}{s.feasible && " ✓"}
                         </td>
-                        <td className="py-1.5 pr-3">{fmt(s.loanAmount)}</td>
+                        <td className="py-1.5 pr-3">{fmt(s.price)}</td>
+                        <td className="py-1.5 pr-3 hidden md:table-cell">{fmt(s.loanAmount)}</td>
                         <td className="py-1.5 pr-3">{fmt(s.monthlyMortgage)}</td>
-                        <td className="py-1.5 pr-3 hidden md:table-cell">{fmt(s.monthlyFromCash)}</td>
                         <td className="py-1.5 pr-3">{fmt(s.cashNeeded)}</td>
                         <td className="py-1.5 pr-3">{fmt(s.cashAvailable)}</td>
                       </tr>
@@ -419,7 +529,7 @@ export default function PropertyCalcPanel({
                 </table>
               </div>
               <p className="text-[10px] text-slate-600">
-                假设薪水、房价和利率不变，现金储蓄不计利息，贷款在 65 岁前还清。需要现金 = 印花税 + 5% 现金首付 + 贷款与 OA 仍不够的部分。
+                假设薪水、每月存款和愿付月供每年增加 {Number((salaryGrowth * 100).toFixed(1))}%，房价每年涨 {Number((priceGrowth * 100).toFixed(1))}%，利率不变，现金储蓄不计利息。需要现金 = 印花税 + 强制现金首付 + 其他来源仍不够的部分。{isHDB && "津贴金额是估算，未计近父母津贴（PHG），请以 HDB 的 HFE 信为准。"}
               </p>
             </div>
           )}

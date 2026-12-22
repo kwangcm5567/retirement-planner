@@ -2,6 +2,7 @@
 import { PATHS, PathKey } from "./retirement";
 import { inflationAdjustedIncome } from "./inflation";
 import { calculateCPFMonthly } from "./cpf";
+import { futureValue } from "./growth";
 
 export interface ScenarioParams {
   label: string;
@@ -11,6 +12,7 @@ export interface ScenarioParams {
   monthlySalary: number;
   savingsRate: number;          // fraction of take-home pay (after CPF deduction)
   annualReturn: number;
+  salaryGrowth?: number;
   swr: number;
   targetMonthlyIncome?: number; // actual retirement income goal in today's dollars
 }
@@ -33,16 +35,10 @@ export interface ScenarioResult {
   shortfallOrSurplus: number;
 }
 
-function fv(pv: number, r: number, m: number, c: number): number {
-  if (r === 0) return pv + c * m;
-  const g = Math.pow(1 + r, m);
-  return pv * g + c * ((g - 1) / r);
-}
-
 export function computeScenario(params: ScenarioParams, scenarioColor: string): ScenarioResult {
   const {
     label, currentAge, retirementAge, currentAssets,
-    monthlySalary, savingsRate, annualReturn, swr, targetMonthlyIncome,
+    monthlySalary, savingsRate, annualReturn, swr, targetMonthlyIncome, salaryGrowth = 0,
   } = params;
 
   const years = Math.max(retirementAge - currentAge, 0);
@@ -54,7 +50,7 @@ export function computeScenario(params: ScenarioParams, scenarioColor: string): 
   const monthlySavings = Math.round(takeHome * savingsRate);
   const monthlyLeftover = takeHome - monthlySavings;
 
-  const finalAssets = Math.round(fv(currentAssets, mr, months, monthlySavings));
+  const finalAssets = Math.round(futureValue(currentAssets, mr, months, monthlySavings, salaryGrowth));
   const monthlyPassiveIncome = Math.round((finalAssets * swr) / 12);
 
   // Target: use explicit income goal (inflation-adjusted) or fallback to 70% of take-home
@@ -64,7 +60,7 @@ export function computeScenario(params: ScenarioParams, scenarioColor: string): 
 
   const yearlyProjection = Array.from({ length: years + 1 }, (_, y) => ({
     age: currentAge + y,
-    assets: Math.round(fv(currentAssets, mr, y * 12, monthlySavings)),
+    assets: Math.round(futureValue(currentAssets, mr, y * 12, monthlySavings, salaryGrowth)),
   }));
 
   const path = PATHS.find((p) => Math.abs(p.annualReturn - annualReturn) < 0.01);

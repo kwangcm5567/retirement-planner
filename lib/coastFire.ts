@@ -1,5 +1,7 @@
 // Coast FIRE: the point at which you can stop saving and let compound growth do the rest
 
+import { futureValue } from "./growth";
+
 export interface CoastFireResult {
   isAlreadyCoasting: boolean;
   coastAmount: number;      // assets needed TODAY to coast (no more contributions)
@@ -11,19 +13,14 @@ export interface CoastFireResult {
   projectionCoastOnly: { age: number; assets: number }[];   // if you stopped saving today
 }
 
-function fv(pv: number, monthlyRate: number, months: number, contrib: number): number {
-  if (monthlyRate === 0) return pv + contrib * months;
-  const g = Math.pow(1 + monthlyRate, months);
-  return pv * g + contrib * ((g - 1) / monthlyRate);
-}
-
 export function calculateCoastFire(
   currentAssets: number,
   targetNestEgg: number,
   annualReturn: number,
   currentAge: number,
   retirementAge: number,
-  monthlyContribution: number
+  monthlyContribution: number,
+  contributionGrowth = 0
 ): CoastFireResult {
   const yearsTotal = Math.max(retirementAge - currentAge, 0);
   const monthlyRate = annualReturn / 12;
@@ -39,7 +36,7 @@ export function calculateCoastFire(
   let yearsToCoast: number | null = null;
   if (!isAlreadyCoasting && monthlyContribution > 0) {
     for (let m = 1; m <= yearsTotal * 12; m++) {
-      const proj = fv(currentAssets, monthlyRate, m, monthlyContribution);
+      const proj = futureValue(currentAssets, monthlyRate, m, monthlyContribution, contributionGrowth);
       if (proj >= coastAmount) {
         yearsToCoast = m / 12;
         coastAge = currentAge + yearsToCoast;
@@ -53,7 +50,7 @@ export function calculateCoastFire(
   for (let y = 0; y <= yearsTotal; y++) {
     projectionWithContrib.push({
       age: currentAge + y,
-      assets: Math.round(fv(currentAssets, monthlyRate, y * 12, monthlyContribution)),
+      assets: Math.round(futureValue(currentAssets, monthlyRate, y * 12, monthlyContribution, contributionGrowth)),
     });
   }
 
@@ -62,7 +59,7 @@ export function calculateCoastFire(
   for (let y = 0; y <= yearsTotal; y++) {
     projectionCoastOnly.push({
       age: currentAge + y,
-      assets: Math.round(fv(currentAssets, monthlyRate, y * 12, 0)),
+      assets: Math.round(futureValue(currentAssets, monthlyRate, y * 12, 0)),
     });
   }
 

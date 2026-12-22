@@ -1,6 +1,8 @@
 // Net worth milestone tracker: calculates when you'll hit key wealth levels
 // and what each milestone unlocks in terms of optionality
 
+import { futureValue } from "./growth";
+
 export interface Milestone {
   amount: number;
   label: string;
@@ -27,14 +29,13 @@ export function calculateMilestones(
   currentAge: number,
   monthlyContribution: number,
   annualReturn: number,
-  yearsToProject: number = 40
+  yearsToProject: number = 40,
+  contributionGrowth = 0
 ): Milestone[] {
   const monthlyRate = annualReturn / 12;
 
   function fvAt(months: number): number {
-    if (monthlyRate === 0) return currentAssets + monthlyContribution * months;
-    const g = Math.pow(1 + monthlyRate, months);
-    return currentAssets * g + monthlyContribution * ((g - 1) / monthlyRate);
+    return futureValue(currentAssets, monthlyRate, months, monthlyContribution, contributionGrowth);
   }
 
   return MILESTONE_DEFINITIONS.map(({ amount, label, meaning }) => {

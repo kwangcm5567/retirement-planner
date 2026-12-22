@@ -6,6 +6,7 @@ import {
   Tooltip, ResponsiveContainer, ReferenceLine,
 } from "recharts";
 import { computeCashFlow, projectCPFBalances, type MonthlyExpenses } from "@/lib/cashFlow";
+import { getFRS } from "@/lib/cpf";
 import { fmt } from "@/lib/retirement";
 
 const LS_KEY = "cashFlowData";
@@ -24,6 +25,7 @@ interface Props {
   grossSalary: number;
   expenses: MonthlyExpenses;
   recommendedMonthlySavings: number;
+  salaryGrowth: number;
 }
 
 function WaterfallRow({
@@ -43,7 +45,7 @@ function WaterfallRow({
 }
 
 export default function CashFlowPanel({
-  age, retirementAge, grossSalary, expenses, recommendedMonthlySavings,
+  age, retirementAge, grossSalary, expenses, recommendedMonthlySavings, salaryGrowth,
 }: Props) {
   const saved = useMemo(() => getSaved(), []);
   const [currentOA, setCurrentOA] = useState(saved.oa ?? 0);
@@ -63,12 +65,12 @@ export default function CashFlowPanel({
   );
 
   const cpfProjection = useMemo(
-    () => projectCPFBalances(currentOA, currentSA, currentMA, age, retirementAge, grossSalary, voluntarySA),
-    [currentOA, currentSA, currentMA, age, retirementAge, grossSalary, voluntarySA]
+    () => projectCPFBalances(currentOA, currentSA, currentMA, age, retirementAge, grossSalary, voluntarySA, salaryGrowth),
+    [currentOA, currentSA, currentMA, age, retirementAge, grossSalary, voluntarySA, salaryGrowth]
   );
 
   const finalCPF = cpfProjection[cpfProjection.length - 1];
-  const FRS = 213000;
+  const FRS = getFRS();
 
   const savingsGap = recommendedMonthlySavings - cf.availableForSavings;
   const hasGap = savingsGap > 0;
@@ -184,7 +186,7 @@ export default function CashFlowPanel({
           {/* CPF monthly allocation info */}
           <div>
             <p className="text-xs text-slate-500 mb-2">
-              每月 CPF 合计贡献 {fmt(cf.cpfOA + cf.cpfSA + cf.cpfMA + cf.cpfEmployer)} 分配：
+              每月 CPF 合计贡献 {fmt(cf.cpfOA + cf.cpfSA + cf.cpfMA)} 分配：
             </p>
             <div className="grid grid-cols-3 gap-2">
               {[
@@ -297,7 +299,7 @@ export default function CashFlowPanel({
                 }
               />
               <ReferenceLine y={FRS} stroke="#fbbf24" strokeDasharray="5 3"
-                label={{ value: "FRS $213k", fill: "#fbbf24", fontSize: 10 }} />
+                label={{ value: `FRS ${fmt(FRS)}`, fill: "#fbbf24", fontSize: 10 }} />
               <Area type="monotone" dataKey="ma" name="MA" stackId="cpf" stroke="#a78bfa" fill="url(#maGrad)" strokeWidth={1.5} dot={false} />
               <Area type="monotone" dataKey="sa" name="SA" stackId="cpf" stroke="#34d399" fill="url(#saGrad)" strokeWidth={1.5} dot={false} />
               <Area type="monotone" dataKey="oa" name="OA" stackId="cpf" stroke="#60a5fa" fill="url(#oaGrad)" strokeWidth={1.5} dot={false} />

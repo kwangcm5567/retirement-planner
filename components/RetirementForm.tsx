@@ -24,6 +24,7 @@ const baseSchema = z.object({
   portfolioFunds: z.coerce.number().min(0).max(100).default(0),
   portfolioCash: z.coerce.number().min(0).max(100).default(0),
   isForeigner: z.boolean().default(false),
+  salaryGrowthPct: z.coerce.number().min(0).max(15).default(3),
   monthlyRent: z.coerce.number().min(0).default(0),
   monthlyInstallments: z.coerce.number().min(0).default(0),
   monthlyLiving: z.coerce.number().min(0).default(0),
@@ -112,6 +113,7 @@ export default function RetirementForm({ onSubmit }: Props) {
       currentAssets: 50000,
       monthlySalary: 8000,
       monthlyPassiveIncome: 0,
+      salaryGrowthPct: 3,
       portfolioStocks: 0,
       portfolioOptions: 0,
       portfolioFunds: 0,
@@ -155,6 +157,7 @@ export default function RetirementForm({ onSubmit }: Props) {
         propertyValue: raw.propertyValue || undefined,
         propertyLoan: raw.propertyLoan || undefined,
         isForeigner,
+        salaryGrowth: raw.salaryGrowthPct / 100,
         portfolio: {
           stocks: raw.portfolioStocks ?? 0,
           options: raw.portfolioOptions ?? 0,
@@ -209,6 +212,14 @@ export default function RetirementForm({ onSubmit }: Props) {
         error={errors.monthlySalary?.message}
       >
         <input type="number" {...register("monthlySalary")} className={inputCls} placeholder="6000" />
+      </Field>
+
+      <Field
+        label="预计每年加薪 %"
+        hint="每月存款会跟着薪水一起增加。3% 等于只跟上通胀；想保守一点就填 0"
+        error={errors.salaryGrowthPct?.message}
+      >
+        <input type="number" step="0.5" {...register("salaryGrowthPct")} className={inputCls} placeholder="3" />
       </Field>
 
       {/* ── Monthly expenses ── */}

@@ -1,4 +1,5 @@
-import { calculateCPFMonthly } from "./cpf";
+import { calculateCPFMonthly, currentYear } from "./cpf";
+import { futureValue } from "./growth";
 
 // ── Stamp duty ────────────────────────────────────────────────────────────────
 
@@ -53,9 +54,10 @@ export function monthlyMortgagePayment(
 }
 
 export const TDSR_LIMIT = 0.55;
-// MAS stress-tests residential loans at no less than 4%
-const TDSR_RATE_FLOOR = 0.04;
+export const MSR_LIMIT = 0.30; // HDB flats only
+export const HDB_LOAN_RATE = 0.026;
 const MAX_LOAN_END_AGE = 65;
+const OA_RATE = 0.025;
 
 export function loanFromPayment(payment: number, annualRate: number, tenureYears: number): number {
   if (payment <= 0 || tenureYears <= 0) return 0;
@@ -65,29 +67,102 @@ export function loanFromPayment(payment: number, annualRate: number, tenureYears
   return Math.floor(payment * (1 - Math.pow(1 + r, -n)) / r);
 }
 
-export function maxLoanByTDSR(
-  monthlySalary: number, existingDebtMonthly: number, annualRate: number, tenureYears: number
-): number {
-  return loanFromPayment(
-    monthlySalary * TDSR_LIMIT - existingDebtMonthly,
-    Math.max(annualRate, TDSR_RATE_FLOOR),
-    tenureYears
-  );
-}
+// ── Inputs ────────────────────────────────────────────────────────────────────
 
-// ── Main calculation ──────────────────────────────────────────────────────────
+export type PropertyType = "private" | "hdb_resale" | "hdb_bto";
 
 export interface PropertyCalcInputs {
+  propertyType: PropertyType;
+  loanType: "bank" | "hdb";  // ignored for private property
+  isFamily: boolean;         // HDB application: family nucleus or single
+  largeFlat: boolean;        // HDB resale: 5-room or bigger
   purchasePrice: number;
   currentOA: number;
   age: number;
   monthlySalary: number;
-  loanTenureYears: number;   // 1–30
-  annualInterestRate: number; // e.g. 0.035
+  coBuyerSalary: number;
+  loanTenureYears: number;
+  annualInterestRate: number;
   citizenshipStatus: "citizen" | "pr" | "foreigner";
   propertyCount: 1 | 2 | 3;
   existingDebtMonthly: number; // car / personal loan instalments, counted in TDSR
 }
+
+export interface LoanRules {
+  isHDB: boolean;
+  hdbLoan: boolean;
+  ltv: number;
+  minCashPct: number;
+  annualRate: number;
+  stressRate: number;
+  tenureYears: number;
+}
+
+export function getLoanRules(i: PropertyCalcInputs, yearsFromNow = 0): LoanRules {
+  const isHDB = i.propertyType !== "private";
+  const hdbLoan = isHDB && i.loanType === "hdb";
+  const annualRate = hdbLoan ? HDB_LOAN_RATE : i.annualInterestRate;
+  const maxTenure = isHDB ? 25 : 30;
+  return {
+    isHDB, hdbLoan, annualRate,
+    ltv: 0.75,
+    minCashPct: hdbLoan ? 0 : 0.05,
+    stressRate: Math.max(annualRate, hdbLoan ? 0.03 : 0.04),
+    tenureYears: Math.max(0, Math.min(i.loanTenureYears, maxTenure, MAX_LOAN_END_AGE - i.age - yearsFromNow)),
+  };
+}
+
+function maxLoanByIncome(i: PropertyCalcInputs, rules: LoanRules, income: number): number {
+  const limits: number[] = [];
+  if (!rules.hdbLoan) limits.push(income * TDSR_LIMIT - i.existingDebtMonthly);
+  if (rules.isHDB) limits.push(income * MSR_LIMIT);
+  return loanFromPayment(Math.min(...limits), rules.stressRate, rules.tenureYears);
+}
+
+// ── HDB eligibility and grants ────────────────────────────────────────────────
+
+export const hdbIncomeCeiling = (isFamily: boolean) => (isFamily ? 16_000 : 8_000);
+
+export function eligibilityIssues(i: PropertyCalcInputs, income: number, buyAge: number): string[] {
+  if (i.propertyType === "private") return [];
+  const issues: string[] = [];
+  const ceiling = hdbIncomeCeiling(i.isFamily);
+  const overCeiling = income > ceiling;
+  if (i.citizenshipStatus === "foreigner") issues.push("外籍人士不能购买 HDB");
+  if (i.propertyType === "hdb_bto") {
+    if (i.citizenshipStatus === "pr") issues.push("BTO 需要至少一位新加坡公民申请");
+    if (overCeiling) issues.push(`家庭月收入超过 BTO 上限 $${ceiling.toLocaleString()}`);
+  }
+  if (i.loanType === "hdb") {
+    if (i.citizenshipStatus === "pr") issues.push("HDB 贷款需要至少一位新加坡公民");
+    if (overCeiling) issues.push(`家庭月收入超过 HDB 贷款上限 $${ceiling.toLocaleString()}，可改选银行贷款`);
+  }
+  if (!i.isFamily && buyAge < 35) issues.push("单身申请 HDB 须满 35 岁");
+  return issues;
+}
+
+// Family amounts for each $500 income band, starting at $1,500 and below
+const EHG_FAMILY = [120, 110, 105, 95, 90, 80, 70, 65, 55, 50, 40, 30, 25, 20, 10, 5];
+
+export function enhancedHousingGrant(income: number, isFamily: boolean): number {
+  if (income <= 0) return 0;
+  // Singles: half the income band, half the grant
+  const familyIncome = isFamily ? income : income * 2;
+  const band = Math.max(0, Math.ceil((familyIncome - 1500) / 500));
+  return ((EHG_FAMILY[band] ?? 0) * 1000) / (isFamily ? 1 : 2);
+}
+
+export function housingGrants(i: PropertyCalcInputs, income: number): number {
+  if (i.propertyType === "private" || i.citizenshipStatus !== "citizen" || i.propertyCount > 1) return 0;
+  let total = enhancedHousingGrant(income, i.isFamily);
+  if (i.propertyType === "hdb_resale" && income <= hdbIncomeCeiling(i.isFamily)) {
+    const family = i.largeFlat ? 50_000 : 80_000;
+    total += i.isFamily ? family : family / 2;
+  }
+  return total;
+}
+
+// ── Main calculation ──────────────────────────────────────────────────────────
 
 export interface OAProjectionPoint {
   month: number;
@@ -95,129 +170,115 @@ export interface OAProjectionPoint {
 }
 
 export interface PropertyCalcResult {
+  rules: LoanRules;
+  issues: string[];
+  grants: number;
   purchasePrice: number;
-
-  // Stamp duties
   bsd: number;
   absd: number;
   totalStampDuty: number;
-
-  // Down payment (bank loan: 25% down, min 5% cash)
-  loanAmount: number;           // 75% of purchase price
-  minCashDP: number;            // mandatory 5% in cash
-  remainingDP: number;          // remaining 20% (OA or cash)
-  oaUsedForDP: number;          // how much OA covers the 20%
-  cashForDP: number;            // cash still needed for the 20%
-  totalCashUpfront: number;     // minCashDP + cashForDP + stamp duty
-
-  // Monthly mortgage
+  loanAmount: number;
+  minCashDP: number;            // part of the down payment that must be cash
+  remainingDP: number;          // rest of the down payment (OA, grants or cash)
+  oaUsedForDP: number;          // includes grants, which are paid into OA
+  cashForDP: number;
+  totalCashUpfront: number;
   monthlyMortgage: number;
-  monthlyOAContrib: number;     // OA flowing in each month from salary
-  monthlyFromOA: number;        // portion of mortgage paid from OA
-  monthlyFromCash: number;      // cash portion of mortgage
-
-  // Affordability
+  monthlyOAContrib: number;
+  monthlyFromOA: number;
+  monthlyFromCash: number;
   takeHome: number;
-  tdsrPct: number;              // (stress-rate mortgage + other debt) / gross salary
-  tdsrBreached: boolean;
-  mortgageTakeHomePct: number;  // cash mortgage / take-home
-
-  // OA balance after down payment
+  tdsrPct: number;              // stress-rate mortgage + other debt, over gross income
+  msrPct: number;               // stress-rate mortgage over gross income
+  limitBreached: boolean;
+  mortgageTakeHomePct: number;
   oaAfterDP: number;
-
-  // OA projection over loan tenure
   oaProjection: OAProjectionPoint[];
-  monthsOASustains: number | null; // null = OA never runs out during loan
 }
 
-export function calculatePropertyPurchase(
-  inputs: PropertyCalcInputs
-): PropertyCalcResult {
-  const {
-    purchasePrice, currentOA, age, monthlySalary,
-    loanTenureYears, annualInterestRate, citizenshipStatus, propertyCount,
-    existingDebtMonthly,
-  } = inputs;
+// Co-buyer is assumed to be the same age
+function householdCPF(i: PropertyCalcInputs, yearsFromNow = 0, salaryGrowth = 0) {
+  const g = Math.pow(1 + salaryGrowth, yearsFromNow);
+  const year = currentYear() + yearsFromNow;
+  const people = [i.monthlySalary, i.coBuyerSalary].map((s) =>
+    calculateCPFMonthly(i.age + yearsFromNow, s * g, year));
+  return {
+    income: people[0].grossMonthlySalary + people[1].grossMonthlySalary,
+    toOA: people[0].toOA + people[1].toOA,
+    takeHome: people[0].takeHome + people[1].takeHome,
+  };
+}
 
-  const bsd = calculateBSD(purchasePrice);
-  const absd = calculateABSD(purchasePrice, citizenshipStatus, propertyCount);
-  const totalStampDuty = bsd + absd;
+function stampDuties(i: PropertyCalcInputs, price: number) {
+  const bsd = calculateBSD(price);
+  const absd = calculateABSD(price, i.citizenshipStatus, i.propertyCount);
+  return { bsd, absd, totalStampDuty: bsd + absd };
+}
 
-  const loanAmount = Math.round(purchasePrice * 0.75);
-  const minCashDP = Math.round(purchasePrice * 0.05);
-  const remainingDP = Math.round(purchasePrice * 0.20);
+export function calculatePropertyPurchase(inputs: PropertyCalcInputs): PropertyCalcResult {
+  const { purchasePrice, currentOA, age, existingDebtMonthly } = inputs;
+  const rules = getLoanRules(inputs);
+  const { income, toOA, takeHome } = householdCPF(inputs);
+  const duties = stampDuties(inputs, purchasePrice);
+  const grants = housingGrants(inputs, income);
 
-  const oaUsedForDP = Math.min(currentOA, remainingDP);
+  const loanAmount = rules.tenureYears > 0 ? Math.round(purchasePrice * rules.ltv) : 0;
+  const minCashDP = Math.round(purchasePrice * rules.minCashPct);
+  const remainingDP = purchasePrice - loanAmount - minCashDP;
+  const oaUsedForDP = Math.min(currentOA + grants, remainingDP);
   const cashForDP = remainingDP - oaUsedForDP;
-  const totalCashUpfront = minCashDP + cashForDP + totalStampDuty;
 
-  const monthlyMortgage = monthlyMortgagePayment(loanAmount, annualInterestRate, loanTenureYears);
-
-  const cpf = calculateCPFMonthly(age, monthlySalary);
-  const monthlyOAContrib = cpf.toOA;
-  const { takeHome } = cpf;
-
-  // OA can pay up to its monthly contribution toward mortgage
-  const monthlyFromOA = Math.min(monthlyMortgage, monthlyOAContrib);
+  const payment = (rate: number) =>
+    loanAmount > 0 ? monthlyMortgagePayment(loanAmount, rate, rules.tenureYears) : 0;
+  const monthlyMortgage = payment(rules.annualRate);
+  const monthlyFromOA = Math.min(monthlyMortgage, toOA);
   const monthlyFromCash = monthlyMortgage - monthlyFromOA;
 
-  const stressMortgage = monthlyMortgagePayment(
-    loanAmount, Math.max(annualInterestRate, TDSR_RATE_FLOOR), loanTenureYears
-  );
-  const tdsrPct = monthlySalary > 0 ? (stressMortgage + existingDebtMonthly) / monthlySalary : 0;
-  const tdsrBreached = tdsrPct > TDSR_LIMIT;
-  const mortgageTakeHomePct = takeHome > 0 ? monthlyFromCash / takeHome : 0;
+  const stressed = payment(rules.stressRate);
+  const tdsrPct = income > 0 ? (stressed + existingDebtMonthly) / income : 0;
+  const msrPct = income > 0 ? stressed / income : 0;
 
-  // OA projection over loan tenure (monthly compounding at 2.5%)
-  const OA_MONTHLY_RATE = 0.025 / 12;
-  const oaAfterDP = Math.max(0, currentOA - oaUsedForDP);
+  const oaAfterDP = currentOA + grants - oaUsedForDP;
   const oaProjection: OAProjectionPoint[] = [];
-  let oaBal = oaAfterDP;
-  let depletionMonth: number | null = null;
-
-  for (let m = 0; m <= loanTenureYears * 12; m++) {
-    oaProjection.push({ month: m, balance: Math.round(oaBal) });
-    if (oaBal <= 0 && depletionMonth === null && m > 0) {
-      depletionMonth = m;
-    }
-    oaBal = Math.max(0, oaBal * (1 + OA_MONTHLY_RATE) + monthlyOAContrib - monthlyFromOA);
+  let balance = oaAfterDP;
+  for (let m = 0; m <= rules.tenureYears * 12; m++) {
+    oaProjection.push({ month: m, balance: Math.round(balance) });
+    balance = balance * (1 + OA_RATE / 12) + toOA - monthlyFromOA;
   }
 
   return {
-    purchasePrice, bsd, absd, totalStampDuty,
-    loanAmount, minCashDP, remainingDP,
-    oaUsedForDP, cashForDP, totalCashUpfront,
-    monthlyMortgage, monthlyOAContrib,
-    monthlyFromOA, monthlyFromCash,
-    takeHome, tdsrPct, tdsrBreached, mortgageTakeHomePct,
+    rules, grants, purchasePrice, ...duties,
+    issues: eligibilityIssues(inputs, income, age),
+    loanAmount, minCashDP, remainingDP, oaUsedForDP, cashForDP,
+    totalCashUpfront: minCashDP + cashForDP + duties.totalStampDuty,
+    monthlyMortgage, monthlyOAContrib: toOA, monthlyFromOA, monthlyFromCash, takeHome,
+    tdsrPct, msrPct,
+    limitBreached: (!rules.hdbLoan && tdsrPct > TDSR_LIMIT) || (rules.isHDB && msrPct > MSR_LIMIT),
+    mortgageTakeHomePct: takeHome > 0 ? monthlyFromCash / takeHome : 0,
     oaAfterDP, oaProjection,
-    monthsOASustains: depletionMonth,
   };
 }
 
 // ── Buy-timing analysis ───────────────────────────────────────────────────────
 
-function oaFV(currentOA: number, monthlyContrib: number, months: number): number {
-  const r = 0.025 / 12;
-  const growth = Math.pow(1 + r, months);
-  return currentOA * growth + monthlyContrib * (growth - 1) / r;
-}
-
 export interface BuyTimingInputs extends PropertyCalcInputs {
   cashSavings: number;
   monthlyCashSaving: number;
-  maxMonthlyCash: number; // most cash the buyer will put toward the instalment
+  maxMonthlyCash: number;  // most cash the buyer will put toward the instalment
+  salaryGrowth: number;    // also applied to monthlyCashSaving and maxMonthlyCash
+  priceGrowth: number;
 }
 
 export interface BuyTimingScenario {
   yearsFromNow: number;
+  price: number;
   tenureYears: number;
   loanAmount: number;
   monthlyMortgage: number;
   monthlyFromCash: number;
-  oaAvailable: number;
   cashNeeded: number;
   cashAvailable: number;
+  issues: string[];
   feasible: boolean;
 }
 
@@ -229,40 +290,40 @@ export interface BuyTimingResult {
 // The loan is sized to what the buyer can service, so a longer wait helps by
 // growing the down payment instead of leaving the instalment unchanged.
 export function buyScenario(inputs: BuyTimingInputs, yearsFromNow: number): BuyTimingScenario {
-  const {
-    purchasePrice, currentOA, age, monthlySalary, loanTenureYears, annualInterestRate,
-    citizenshipStatus, propertyCount, existingDebtMonthly,
-    cashSavings, monthlyCashSaving, maxMonthlyCash,
-  } = inputs;
+  const { salaryGrowth, priceGrowth } = inputs;
+  const rules = getLoanRules(inputs, yearsFromNow);
+  const price = Math.round(inputs.purchasePrice * Math.pow(1 + priceGrowth, yearsFromNow));
 
-  const tenureYears = Math.max(0, Math.min(loanTenureYears, MAX_LOAN_END_AGE - age - yearsFromNow));
-  let oaAvailable = currentOA;
+  let oa = inputs.currentOA;
+  let cash = inputs.cashSavings;
   for (let y = 0; y < yearsFromNow; y++) {
-    oaAvailable = oaFV(oaAvailable, calculateCPFMonthly(age + y, monthlySalary).toOA, 12);
+    oa = futureValue(oa, OA_RATE / 12, 12, householdCPF(inputs, y, salaryGrowth).toOA);
+    cash += inputs.monthlyCashSaving * Math.pow(1 + salaryGrowth, y) * 12;
   }
-  oaAvailable = Math.round(oaAvailable);
-  const cashAvailable = Math.round(cashSavings + monthlyCashSaving * 12 * yearsFromNow);
 
-  const oaContrib = calculateCPFMonthly(age + yearsFromNow, monthlySalary).toOA;
+  const { income, toOA } = householdCPF(inputs, yearsFromNow, salaryGrowth);
+  const maxCash = inputs.maxMonthlyCash * Math.pow(1 + salaryGrowth, yearsFromNow);
   const loanAmount = Math.max(0, Math.min(
-    Math.round(purchasePrice * 0.75),
-    maxLoanByTDSR(monthlySalary, existingDebtMonthly, annualInterestRate, tenureYears),
-    loanFromPayment(oaContrib + maxMonthlyCash, annualInterestRate, tenureYears),
+    Math.round(price * rules.ltv),
+    maxLoanByIncome(inputs, rules, income),
+    loanFromPayment(toOA + maxCash, rules.annualRate, rules.tenureYears),
   ));
   const monthlyMortgage = loanAmount > 0
-    ? monthlyMortgagePayment(loanAmount, annualInterestRate, tenureYears) : 0;
+    ? monthlyMortgagePayment(loanAmount, rules.annualRate, rules.tenureYears) : 0;
 
-  const stampDuty = calculateBSD(purchasePrice)
-    + calculateABSD(purchasePrice, citizenshipStatus, propertyCount);
-  const minCash = Math.round(purchasePrice * 0.05);
-  const cashNeeded = stampDuty + minCash
-    + Math.max(0, purchasePrice - loanAmount - minCash - oaAvailable);
+  const minCash = Math.round(price * rules.minCashPct);
+  const cashNeeded = Math.round(
+    stampDuties(inputs, price).totalStampDuty + minCash
+    + Math.max(0, price - loanAmount - minCash - oa - housingGrants(inputs, income))
+  );
+  const cashAvailable = Math.round(cash);
+  const issues = eligibilityIssues(inputs, income, inputs.age + yearsFromNow);
 
   return {
-    yearsFromNow, tenureYears, loanAmount, monthlyMortgage,
-    monthlyFromCash: Math.max(0, monthlyMortgage - oaContrib),
-    oaAvailable, cashNeeded, cashAvailable,
-    feasible: cashAvailable >= cashNeeded,
+    yearsFromNow, price, tenureYears: rules.tenureYears, loanAmount, monthlyMortgage,
+    monthlyFromCash: Math.max(0, monthlyMortgage - toOA),
+    cashNeeded, cashAvailable, issues,
+    feasible: issues.length === 0 && cashAvailable >= cashNeeded,
   };
 }
 

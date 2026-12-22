@@ -1,5 +1,6 @@
 import { calculateCPFMonthly } from "./cpf";
 import { inflationAdjustedIncome } from "./inflation";
+import { futureValue } from "./growth";
 
 export const PATHS = [
   {
@@ -69,6 +70,7 @@ export interface RetirementInputs {
   propertyValue?: number;      // current market value of property (optional)
   propertyLoan?: number;       // outstanding mortgage balance (optional)
   isForeigner?: boolean;       // affects SRS contribution limit
+  salaryGrowth?: number;       // yearly raise, e.g. 0.03; savings grow with it
 }
 
 // ─── Salary analysis ──────────────────────────────────────────────────────────
@@ -254,29 +256,16 @@ export interface RetirementResult {
 
 // ─── Math helpers ─────────────────────────────────────────────────────────────
 
-function futureValueWithContributions(
-  pv: number,
-  monthlyRate: number,
-  months: number,
-  monthlyContribution: number
-): number {
-  if (monthlyRate === 0) return pv + monthlyContribution * months;
-  const growth = Math.pow(1 + monthlyRate, months);
-  return pv * growth + monthlyContribution * ((growth - 1) / monthlyRate);
-}
-
-function requiredMonthlyContribution(
+export function requiredMonthlyContribution(
   pv: number,
   fv: number,
   monthlyRate: number,
-  months: number
+  months: number,
+  annualGrowth: number
 ): number {
   if (months <= 0) return 0;
-  if (monthlyRate === 0) return Math.max(0, (fv - pv) / months);
-  const growth = Math.pow(1 + monthlyRate, months);
-  const pvFuture = pv * growth;
-  if (pvFuture >= fv) return 0;
-  return ((fv - pvFuture) * monthlyRate) / (growth - 1);
+  const shortfall = fv - futureValue(pv, monthlyRate, months, 0);
+  return Math.max(0, shortfall / futureValue(0, monthlyRate, months, 1, annualGrowth));
 }
 
 // ─── Main calculate ───────────────────────────────────────────────────────────
@@ -291,6 +280,7 @@ export function calculate(inputs: RetirementInputs): RetirementResult {
     portfolio,
     propertyValue,
     propertyLoan,
+    salaryGrowth = 0,
   } = inputs;
 
   // Factor in property net equity as part of starting asset base
@@ -317,7 +307,8 @@ export function calculate(inputs: RetirementInputs): RetirementResult {
       effectiveAssets,
       targetNestEgg,
       monthlyRate,
-      months
+      months,
+      salaryGrowth
     );
 
     const annualSavings = monthlySavingsNeeded * 12;
@@ -327,11 +318,12 @@ export function calculate(inputs: RetirementInputs): RetirementResult {
 
     const yearlyProjection: { age: number; assets: number }[] = [];
     for (let y = 0; y <= yearsToRetirement; y++) {
-      const assets = futureValueWithContributions(
+      const assets = futureValue(
         effectiveAssets,
         monthlyRate,
         y * 12,
-        monthlySavingsNeeded
+        monthlySavingsNeeded,
+        salaryGrowth
       );
       yearlyProjection.push({ age: currentAge + y, assets: Math.round(assets) });
     }
@@ -439,7 +431,8 @@ export function calculateAchievable(
   monthlySalary: number,
   portfolio: Portfolio,
   propertyValue?: number,
-  propertyLoan?: number
+  propertyLoan?: number,
+  salaryGrowth = 0
 ): AchievableResult {
   const years = Math.max(retirementAge - currentAge, 0);
   const months = years * 12;
@@ -458,18 +451,19 @@ export function calculateAchievable(
 
     const paths: AchievablePath[] = PATHS.map((path) => {
       const monthlyRate = path.annualReturn / 12;
-      const finalAssets = futureValueWithContributions(
+      const finalAssets = futureValue(
         effectiveAssets,
         monthlyRate,
         months,
-        monthlySavings
+        monthlySavings,
+        salaryGrowth
       );
       const monthlyPassiveIncome = Math.round((finalAssets * 0.04) / 12);
 
       const yearlyProjection = Array.from({ length: years + 1 }, (_, y) => ({
         age: currentAge + y,
         assets: Math.round(
-          futureValueWithContributions(effectiveAssets, monthlyRate, y * 12, monthlySavings)
+          futureValue(effectiveAssets, monthlyRate, y * 12, monthlySavings, salaryGrowth)
         ),
       }));
 

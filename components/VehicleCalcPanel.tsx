@@ -5,6 +5,7 @@ import {
   calculateVehicle, minDownPaymentPct,
   type VehicleInputs, type VehicleKind, type VehicleResult,
 } from "@/lib/vehicleCalc";
+import { computePurchaseImpact, type RetirementPlan } from "@/lib/purchaseImpact";
 import { loanFromPayment } from "@/lib/propertyCalc";
 
 const LS_KEY = "vehicleCalcData";
@@ -64,9 +65,10 @@ function money(n: number): string {
 interface Props {
   takeHome: number;
   monthlyExpenses: number;
+  plan: RetirementPlan;
 }
 
-export default function VehicleCalcPanel({ takeHome, monthlyExpenses }: Props) {
+export default function VehicleCalcPanel({ takeHome, monthlyExpenses, plan }: Props) {
   const [data, setData] = useState<Both>(load);
 
   function update(kind: VehicleKind, patch: Partial<VehicleInputs>) {
@@ -79,6 +81,20 @@ export default function VehicleCalcPanel({ takeHome, monthlyExpenses }: Props) {
     motorcycle: calculateVehicle("motorcycle", data.motorcycle),
     car: calculateVehicle("car", data.car),
   }), [data]);
+
+  const impact = useMemo(() => {
+    const of = (k: VehicleKind) => {
+      const r = results[k];
+      const endMonth = Math.max(1, data[k].ownershipYears) * 12;
+      return computePurchaseImpact(plan, [
+        { fromMonth: 0, toMonth: 1, monthly: r.downPayment },
+        { fromMonth: 0, toMonth: r.loanTenureYears * 12, monthly: r.installment },
+        { fromMonth: 0, toMonth: endMonth, monthly: r.runningMonthly },
+        { fromMonth: endMonth, toMonth: endMonth + 1, monthly: -data[k].residualValue },
+      ]);
+    };
+    return { motorcycle: of("motorcycle"), car: of("car") };
+  }, [plan, results, data]);
 
   const left = (r: VehicleResult) => takeHome - monthlyExpenses - r.monthlyDuringLoan;
 
@@ -97,6 +113,10 @@ export default function VehicleCalcPanel({ takeHome, monthlyExpenses }: Props) {
     { label: "实际年利率（EIR）", render: (r) => `${(r.effectiveRate * 100).toFixed(1)}%` },
     { label: "使用期总花费", render: (r, k) => `${money(r.totalCost)} / ${Math.max(1, data[k].ownershipYears)} 年`, strong: true },
     { label: "平均每月成本", render: (r) => money(r.averageMonthlyCost) },
+    { label: "退休推迟", strong: true, render: (_r, k) => {
+      const d = impact[k].delayYears;
+      return d === null ? "超过 40 年" : `${d} 年`;
+    } },
     { label: "可借房贷减少", render: (r) => money(loanFromPayment(r.installment, 0.04, 25)) },
   ];
 
@@ -175,6 +195,7 @@ export default function VehicleCalcPanel({ takeHome, monthlyExpenses }: Props) {
       </div>
 
       <p className="text-[11px] text-slate-500 leading-relaxed">
+        「退休推迟」假设只买一次，车的开销全部从每月存款和资产里扣，投资回报按你的推荐路径计算。
         预设数字是估算，请换成车行和保险公司的报价。汽车首付至少 {minDownPaymentPct("car", data.car.omvAbove20k) * 100}%、贷款最长 7 年（MAS 规定），填低了会自动按规定计算；摩多车贷款条件由车行或银行决定。
         2026 年 12 月 9 日 COE 成交价：摩多车 $10,501，A 组 $128,790，B 组 $128,989。
         「可借房贷减少」按 TDSR、4% 利率和 25 年估算，只在 TDSR 成为你的贷款限制时才有影响。

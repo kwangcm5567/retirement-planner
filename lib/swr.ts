@@ -1,5 +1,6 @@
 // Safe Withdrawal Rate sensitivity analysis
-import { PATHS, PathKey } from "./retirement";
+import { PATHS, PathKey, requiredMonthlyContribution } from "./retirement";
+import { futureValue } from "./growth";
 
 export const SWR_OPTIONS = [0.03, 0.035, 0.04, 0.045] as const;
 export type SWRRate = (typeof SWR_OPTIONS)[number];
@@ -27,26 +28,12 @@ const SWR_META: Record<SWRRate, { label: string; description: string }> = {
   0.045: { label: "4.5%", description: "积极 — 组合收益率高时可用，风险相对更高" },
 };
 
-function fv(pv: number, r: number, m: number, c: number): number {
-  if (r === 0) return pv + c * m;
-  const g = Math.pow(1 + r, m);
-  return pv * g + c * ((g - 1) / r);
-}
-
-function requiredMonthlyContrib(pv: number, target: number, r: number, months: number): number {
-  if (months <= 0) return 0;
-  if (r === 0) return Math.max(0, (target - pv) / months);
-  const g = Math.pow(1 + r, months);
-  const pvFuture = pv * g;
-  if (pvFuture >= target) return 0;
-  return ((target - pvFuture) * r) / (g - 1);
-}
-
 export function buildSWRSensitivity(
   monthlyPassiveIncome: number,
   currentAssets: number,
   currentAge: number,
-  retirementAge: number
+  retirementAge: number,
+  contributionGrowth = 0
 ): SWRScenario[] {
   const years = Math.max(retirementAge - currentAge, 0);
   const months = years * 12;
@@ -68,7 +55,7 @@ export function buildSWRSensitivity(
 
     const paths = PATHS.map((path) => {
       const mr = path.annualReturn / 12;
-      const monthlySavings = requiredMonthlyContrib(currentAssets, requiredNestEgg, mr, months);
+      const monthlySavings = requiredMonthlyContribution(currentAssets, requiredNestEgg, mr, months, contributionGrowth);
 
       // Find years to target
       let yearsToTarget: number | null = null;
@@ -76,7 +63,7 @@ export function buildSWRSensitivity(
         yearsToTarget = 0;
       } else {
         for (let m = 1; m <= 60 * 12; m++) {
-          if (fv(currentAssets, mr, m, monthlySavings) >= requiredNestEgg) {
+          if (futureValue(currentAssets, mr, m, monthlySavings, contributionGrowth) >= requiredNestEgg) {
             yearsToTarget = Math.round((m / 12) * 10) / 10;
             break;
           }

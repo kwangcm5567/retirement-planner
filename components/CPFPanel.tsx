@@ -7,6 +7,7 @@ import {
 } from "recharts";
 import {
   calculateCPFMonthly, projectCPFSA, getCPFRates, getCPFAllocation,
+  getERS, getFRS, OW_CEILING_MONTHLY,
 } from "@/lib/cpf";
 import { fmt } from "@/lib/retirement";
 
@@ -15,12 +16,14 @@ interface Props {
   retirementAge: number;
   monthlySalary: number;
   monthlySavingsTarget: number;
+  salaryGrowth: number;
 }
 
-const FRS_2025 = 213000;
-const ERS_2025 = 426000;
+const FRS = getFRS();
+const ERS = getERS();
+const ratePct = (n: number) => `${Number((n * 100).toFixed(1))}%`;
 
-export default function CPFPanel({ age, retirementAge, monthlySalary, monthlySavingsTarget }: Props) {
+export default function CPFPanel({ age, retirementAge, monthlySalary, monthlySavingsTarget, salaryGrowth }: Props) {
   const [voluntaryTopup, setVoluntaryTopup] = useState(0);
   const [currentSA, setCurrentSA] = useState(0);
   const [tab, setTab] = useState<"breakdown" | "projection">("breakdown");
@@ -35,12 +38,12 @@ export default function CPFPanel({ age, retirementAge, monthlySalary, monthlySav
   const alloc = getCPFAllocation(age);
 
   const saProjection = useMemo(
-    () => projectCPFSA(currentSA, age, retirementAge, monthlySalary, voluntaryTopup),
-    [currentSA, age, retirementAge, monthlySalary, voluntaryTopup]
+    () => projectCPFSA(currentSA, age, retirementAge, monthlySalary, voluntaryTopup, salaryGrowth),
+    [currentSA, age, retirementAge, monthlySalary, voluntaryTopup, salaryGrowth]
   );
 
   const finalSA = saProjection[saProjection.length - 1]?.balance ?? 0;
-  const hitsFRS = finalSA >= FRS_2025;
+  const hitsFRS = finalSA >= FRS;
 
   return (
     <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 flex flex-col gap-5">
@@ -71,14 +74,14 @@ export default function CPFPanel({ age, retirementAge, monthlySalary, monthlySav
           {/* Key rates */}
           <div className="rounded-xl bg-slate-800/50 border border-slate-700 px-3 py-2.5 text-xs text-slate-400">
             <span className="text-slate-200 font-medium">年龄 {age} 岁适用费率：</span>
-            雇员 {(rates.employee * 100).toFixed(0)}% + 雇主 {(rates.employer * 100).toFixed(0)}% = 合计 {(rates.total * 100).toFixed(0)}% | 分配：OA {(alloc.oa * 100).toFixed(1)}% / SA {(alloc.sa * 100).toFixed(1)}% / MA {(alloc.ma * 100).toFixed(1)}%
+            雇员 {ratePct(rates.employee)} + 雇主 {ratePct(rates.employer)} = 合计 {ratePct(rates.total)} | 分配：OA {(alloc.oa * 100).toFixed(1)}% / SA {(alloc.sa * 100).toFixed(1)}% / MA {(alloc.ma * 100).toFixed(1)}%
           </div>
 
           {/* Monthly breakdown */}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
             {[
-              { label: "税前月薪", value: fmt(cpf.grossMonthlySalary), sub: cpf.grossMonthlySalary > 7400 ? "CPF 上限 $7,400" : "全额计算" },
-              { label: "雇员 CPF 扣除", value: fmt(cpf.employeeContrib), sub: `${(rates.employee * 100).toFixed(0)}% 税前扣除` },
+              { label: "税前月薪", value: fmt(cpf.grossMonthlySalary), sub: cpf.grossMonthlySalary > OW_CEILING_MONTHLY ? `CPF 上限 $${OW_CEILING_MONTHLY.toLocaleString()}` : "全额计算" },
+              { label: "雇员 CPF 扣除", value: fmt(cpf.employeeContrib), sub: `${ratePct(rates.employee)} 税前扣除` },
               { label: "雇主额外贡献", value: fmt(cpf.employerContrib), sub: "直接进入你的 CPF", accent: true },
               { label: "实发到手", value: fmt(cpf.takeHome), sub: "税前扣 CPF 后" },
             ].map((s) => (
@@ -160,10 +163,10 @@ export default function CPFPanel({ age, retirementAge, monthlySalary, monthlySav
             <div className="flex items-center justify-between">
               <div>
                 <p className={`text-sm font-semibold ${hitsFRS ? "text-green-400" : "text-yellow-400"}`}>
-                  {hitsFRS ? `✓ 退休时 SA 预计达到 ${fmt(finalSA)}，超过 FRS` : `退休时 SA 预计 ${fmt(finalSA)}，距 FRS（${fmt(FRS_2025)}）差 ${fmt(FRS_2025 - finalSA)}`}
+                  {hitsFRS ? `✓ 退休时 SA 预计达到 ${fmt(finalSA)}，超过 FRS` : `退休时 SA 预计 ${fmt(finalSA)}，距 FRS（${fmt(FRS)}）差 ${fmt(FRS - finalSA)}`}
                 </p>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  FRS ${(FRS_2025 / 1000).toFixed(0)}k → CPF LIFE 约 $1,500–$2,000/月 | ERS ${(ERS_2025 / 1000).toFixed(0)}k → 约 $2,500+/月
+                  FRS ${(FRS / 1000).toFixed(0)}k → CPF LIFE 约 $1,500–$2,000/月 | ERS ${(ERS / 1000).toFixed(0)}k → 约 $2,500+/月
                 </p>
               </div>
             </div>
@@ -191,14 +194,14 @@ export default function CPFPanel({ age, retirementAge, monthlySalary, monthlySav
                   ) : null
                 }
               />
-              <ReferenceLine y={FRS_2025} stroke="#fbbf24" strokeDasharray="5 3"
+              <ReferenceLine y={FRS} stroke="#fbbf24" strokeDasharray="5 3"
                 label={{ value: "FRS", fill: "#fbbf24", fontSize: 10 }} />
-              <ReferenceLine y={ERS_2025} stroke="#f87171" strokeDasharray="5 3"
+              <ReferenceLine y={ERS} stroke="#f87171" strokeDasharray="5 3"
                 label={{ value: "ERS", fill: "#f87171", fontSize: 10 }} />
               <Area type="monotone" dataKey="balance" stroke="#34d399" strokeWidth={2} fill="url(#saGrad)" dot={false} />
             </AreaChart>
           </ResponsiveContainer>
-          <p className="text-xs text-slate-600">黄线 = Full Retirement Sum（$213k）/ 红线 = Enhanced RS（$426k）· 4% 利率复利，含自动 CPF 工资贡献</p>
+          <p className="text-xs text-slate-600">黄线 = Full Retirement Sum（{fmt(FRS)}）/ 红线 = Enhanced RS（{fmt(ERS)}）· 4% 利率复利，含自动 CPF 工资贡献</p>
         </>
       )}
     </div>

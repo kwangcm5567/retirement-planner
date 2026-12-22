@@ -1,7 +1,7 @@
 // Singapore tax-advantaged account strategy
 // Priority: CPF Medisave top-up → CPF SA (RSTU) → SRS → Taxable brokerage
 import { fmt } from "./retirement";
-import { getCPFRates, OW_CEILING_MONTHLY } from "./cpf";
+import { getBHS, getCPFRates, getFRS, OW_CEILING_MONTHLY } from "./cpf";
 
 export interface AccountAllocation {
   name: string;
@@ -84,7 +84,7 @@ export function buildTaxStrategy(
       annualLimit: LIMITS_2025.medisave_relief,
       taxBenefit: `减少应税收入最多 $${LIMITS_2025.medisave_relief.toLocaleString()}/年，当前边际税率 ${bracket.label} 下年省税约 $${Math.round(LIMITS_2025.medisave_relief * bracket.rate).toLocaleString()}`,
       bestAssets: "Medisave 只能用于医疗支出，4% 保证利率",
-      note: "充值至 Basic Healthcare Sum（BHS，2025 年 $75,500）上限止。需要时可提取支付医院、手术、MediShield Life 保费",
+      note: `充值至 Basic Healthcare Sum（BHS，今年 $${getBHS().toLocaleString()}）上限止。需要时可提取支付医院、手术、MediShield Life 保费`,
     });
     remaining -= maMonthly;
   }
@@ -99,7 +99,7 @@ export function buildTaxStrategy(
       annualLimit: LIMITS_2025.rstu_self,
       taxBenefit: `减少应税收入最多 $${LIMITS_2025.rstu_self.toLocaleString()}/年（自身），边际税率 ${bracket.label} 下年省税最多 $${Math.round(LIMITS_2025.rstu_self * bracket.rate).toLocaleString()}`,
       bestAssets: "SA 提供 4% p.a. 政府保证利率，无需选股，是风险最低的「无脑」复利账户",
-      note: "充值上限为 Full Retirement Sum（FRS，2025 年约 $213,000）减去当前 SA 余额。55 岁后转入 Retirement Account（RA），可延伸到 Enhanced Retirement Sum（ERS）",
+      note: `充值上限为 Full Retirement Sum（FRS，今年 $${getFRS().toLocaleString()}）减去当前 SA 余额。55 岁后转入 Retirement Account（RA），可延伸到 Enhanced Retirement Sum（ERS）`,
     });
     remaining -= saMonthly;
   }

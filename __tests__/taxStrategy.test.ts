@@ -18,7 +18,7 @@ describe("buildTaxStrategy (Singapore)", () => {
   });
 
   it("high salary lands in higher bracket", () => {
-    // $20k/month = $240k/year, after CPF (capped at $7,400) ≈ $222k chargeable → 19% bracket
+    // $20k/month = $240k/year, after CPF (capped at $8,000) ≈ $222k chargeable → 19% bracket
     const strategy = buildTaxStrategy(20000, 5000, 35);
     expect(strategy.marginalBracket).toMatch(/19%|18%|20%/);
   });

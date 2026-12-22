@@ -4,6 +4,7 @@
 export interface MonteCarloParams {
   currentAssets: number;
   monthlyContribution: number;
+  contributionGrowth?: number;
   annualReturn: number;   // mean (e.g. 0.09)
   annualVolatility: number; // std dev (e.g. 0.15)
   years: number;
@@ -143,6 +144,7 @@ export function runMonteCarlo(params: MonteCarloParams): MonteCarloResult {
   const {
     currentAssets,
     monthlyContribution,
+    contributionGrowth = 0,
     annualReturn,
     annualVolatility,
     years,
@@ -184,9 +186,10 @@ export function runMonteCarlo(params: MonteCarloParams): MonteCarloResult {
       // Monthly rate derived from annual: r = (1+annReturn)^(1/12) - 1
       // FV of 12 end-of-month contributions = C * ((1+r)^12 - 1) / r = C * annReturn / r
       const mr = Math.pow(1 + annReturn, 1 / 12) - 1;
+      const contribution = monthlyContribution * Math.pow(1 + contributionGrowth, y - 1);
       const contribFV = mr > 1e-10
-        ? monthlyContribution * annReturn / mr
-        : monthlyContribution * 12;
+        ? contribution * annReturn / mr
+        : contribution * 12;
 
       portfolio += contribFV;
       portfolio = Math.max(portfolio, 0);

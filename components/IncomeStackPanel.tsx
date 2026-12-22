@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { getFRS } from "@/lib/cpf";
 import { fmt } from "@/lib/retirement";
 import TooltipHint from "./Tooltip";
 
@@ -13,7 +14,7 @@ interface IncomeSource {
 }
 
 const DEFAULT_SOURCES: IncomeSource[] = [
-  { id: "cpf",    label: "CPF LIFE 月金",    icon: "🏛️", amount: 0,    description: "新加坡公积金终身入息计划（CPF LIFE）。存满 Full Retirement Sum（FRS，2025 年约 $213,000）的标准计划，65 岁起约领 $1,500–$2,000/月，终身发放。可到 cpf.gov.sg 用「CPF LIFE Estimator」查你的估算金额。" },
+  { id: "cpf",    label: "CPF LIFE 月金",    icon: "🏛️", amount: 0,    description: `新加坡公积金终身入息计划（CPF LIFE）。存满 Full Retirement Sum（FRS，今年 $${getFRS().toLocaleString()}）的标准计划，65 岁起约领 $1,500–$2,000/月，终身发放。可到 cpf.gov.sg 用「CPF LIFE Estimator」查你的估算金额。` },
   { id: "rental", label: "租金净收入",        icon: "🏠", amount: 0,    description: "新加坡出租 HDB 或私宅的净收入（扣除贷款、管理费、维修）。参考：新加坡一房 HDB 月租约 $1,500–$2,500，私宅两房约 $2,500–$4,000。若有房贷未还清，只填净收入部分。" },
   { id: "side",   label: "兼职 / 顾问收入",  icon: "💼", amount: 0,    description: "退休后可能的弹性收入，如顾问、培训、自由职业、Grab司机等。建议保守估算：只填你确信能持续的部分，一般 $500–$2,000/月较现实。" },
   { id: "divid",  label: "股息收入（额外）",  icon: "💸", amount: 0,    description: "持有 SG REITs / 高股息 ETF（如 SCHD、STI ETF）的股息收入。注意：投资组合的 4% SWR 已含股息回报，这里只填超出 SWR 覆盖范围的额外股息部分，避免重复计算。" },

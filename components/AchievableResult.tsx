@@ -27,7 +27,7 @@ function Cell({
   return (
     <button
       onClick={onClick}
-      className={`rounded-xl px-2 py-2.5 text-center transition border cursor-pointer ${
+      className={`w-full rounded-xl px-1 md:px-2 py-2.5 text-center transition border cursor-pointer ${
         isSweet
           ? "border-transparent"
           : "border-slate-800 bg-slate-900 hover:border-slate-600"
@@ -37,7 +37,7 @@ function Cell({
       {isSweet && (
         <div className="text-[9px] font-bold mb-1" style={{ color: path.color }}>★ 最优</div>
       )}
-      <p className="text-base font-bold text-white leading-none">{fmt(path.monthlyPassiveIncome)}</p>
+      <p className="text-xs md:text-base font-bold text-white leading-none">{fmt(path.monthlyPassiveIncome)}</p>
       <p className="text-[10px] text-slate-500 mt-0.5">/月</p>
     </button>
   );
@@ -181,7 +181,7 @@ export default function AchievableResult({
         </div>
 
         {/* Header row */}
-        <div className="grid gap-2" style={{ gridTemplateColumns: "72px repeat(4, 1fr)" }}>
+        <div className="grid gap-2" style={{ gridTemplateColumns: "56px repeat(4, minmax(0, 1fr))" }}>
           <div />
           {PATHS.map((p) => (
             <div key={p.key} className="text-center">

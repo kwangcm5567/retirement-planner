@@ -27,7 +27,7 @@ import { calculateCoastFire } from "@/lib/coastFire";
 import { buildSWRSensitivity } from "@/lib/swr";
 import { buildActionPlan } from "@/lib/actionPlan";
 import { buildRebalanceReport } from "@/lib/rebalance";
-import { toRealValue } from "@/lib/inflation";
+import { toNominalValue, toRealValue } from "@/lib/inflation";
 import { calculateCPFMonthly } from "@/lib/cpf";
 import CPFPanel from "@/components/CPFPanel";
 import CashFlowPanel from "@/components/CashFlowPanel";
@@ -112,7 +112,7 @@ export default function Home() {
         const achievableResult = calculateAchievable(
           inputs.currentAge, inputs.retirementAge,
           inputs.currentAssets, inputs.monthlySalary, inputs.portfolio,
-          inputs.propertyValue, inputs.propertyLoan
+          inputs.propertyValue, inputs.propertyLoan, inputs.salaryGrowth
         );
         setState({ mode, inputs, targetResult: null, achievableResult, expenses });
       } else {
@@ -140,7 +140,7 @@ export default function Home() {
   const monthlySavings = useMemo(() => {
     if (!state || !recommendedPath) return 0;
     if (state.mode === "maximize")
-      return Math.round(state.achievableResult!.sweet.savingsRate * state.inputs.monthlySalary);
+      return state.achievableResult!.sweet.monthlySavings;
     return (recommendedPath as { monthlySavingsNeeded?: number }).monthlySavingsNeeded ?? 0;
   }, [state, recommendedPath]);
 
@@ -155,6 +155,14 @@ export default function Home() {
     return Math.max(state.inputs.retirementAge - state.inputs.currentAge, 0);
   }, [state]);
 
+  const salaryGrowth = state?.inputs.salaryGrowth ?? 0;
+  // calculate()/calculateAchievable() start from this figure, so their targets
+  // are only comparable with projections that start from it too
+  const startingAssets = state
+    ? state.inputs.currentAssets
+      + Math.max(0, (state.inputs.propertyValue ?? 0) - (state.inputs.propertyLoan ?? 0))
+    : 0;
+
   const mcResults = useMemo(() => {
     if (!state?.inputs || !recommendedPath) return null;
     const sweetRate = state.mode === "maximize" ? state.achievableResult!.sweet.savingsRate : null;
@@ -163,7 +171,7 @@ export default function Home() {
       : null;
     return PATHS.map((path) => {
       const contrib = state.mode === "maximize"
-        ? Math.round(sweetRate! * state.inputs.monthlySalary)
+        ? state.achievableResult!.sweet.monthlySavings
         : state.targetResult!.paths.find((p) => p.key === path.key)?.monthlySavingsNeeded ?? 0;
       // In maximize mode each path targets its own expected final assets so that
       // success rate reflects the probability of beating that path's own projection
@@ -176,8 +184,9 @@ export default function Home() {
         key: path.key, label: path.label, color: path.color,
         pathTarget,
         mc: runMonteCarlo({
-          currentAssets: state.inputs.currentAssets,
+          currentAssets: startingAssets,
           monthlyContribution: contrib,
+          contributionGrowth: salaryGrowth,
           annualReturn: path.annualReturn,
           annualVolatility: PATH_VOLATILITY[path.key] ?? 0.15,
           years: yearsToRetirement,
@@ -186,7 +195,7 @@ export default function Home() {
         }),
       };
     });
-  }, [state, recommendedPath, yearsToRetirement, targetNestEgg]);
+  }, [state, recommendedPath, yearsToRetirement, targetNestEgg, startingAssets, salaryGrowth]);
 
   const taxStrategy = useMemo(() => {
     if (!state?.inputs || !recommendedPath) return null;
@@ -200,26 +209,28 @@ export default function Home() {
     if (!state?.inputs || !recommendedPath) return null;
     return calculateMilestones(
       state.inputs.currentAssets, state.inputs.currentAge,
-      monthlySavings, recommendedPath.annualReturn, 40
+      monthlySavings, recommendedPath.annualReturn, 40, salaryGrowth
     );
-  }, [state, recommendedPath, monthlySavings]);
+  }, [state, recommendedPath, monthlySavings, salaryGrowth]);
 
   const coastFire = useMemo(() => {
     if (!state?.inputs || !recommendedPath) return null;
     return calculateCoastFire(
-      state.inputs.currentAssets, targetNestEgg,
+      startingAssets, targetNestEgg,
       recommendedPath.annualReturn, state.inputs.currentAge,
-      state.inputs.retirementAge, monthlySavings
+      state.inputs.retirementAge, monthlySavings, salaryGrowth
     );
-  }, [state, recommendedPath, targetNestEgg, monthlySavings]);
+  }, [state, recommendedPath, targetNestEgg, monthlySavings, startingAssets, salaryGrowth]);
 
   const swrScenarios = useMemo(() => {
     if (!state?.inputs) return null;
     const income = state.mode === "maximize"
       ? state.achievableResult?.sweet.path.monthlyPassiveIncome ?? 0
-      : state.inputs.monthlyPassiveIncome;
-    return buildSWRSensitivity(income, state.inputs.currentAssets, state.inputs.currentAge, state.inputs.retirementAge);
-  }, [state]);
+      : toNominalValue(state.inputs.monthlyPassiveIncome, yearsToRetirement);
+    return buildSWRSensitivity(
+      income, startingAssets, state.inputs.currentAge, state.inputs.retirementAge, salaryGrowth
+    );
+  }, [state, startingAssets, salaryGrowth, yearsToRetirement]);
 
   const whatIfBase = useMemo(() => {
     if (!state?.inputs || !recommendedPath) return null;
@@ -231,20 +242,21 @@ export default function Home() {
       ? state.achievableResult!.sweet.savingsRate
       : monthlySavings / Math.max(takeHome, 1);
     const targetMonthlyIncome = state.mode === "maximize"
-      ? state.achievableResult!.sweet.path.monthlyPassiveIncome
+      ? toRealValue(state.achievableResult!.sweet.path.monthlyPassiveIncome, yearsToRetirement)
       : state.inputs.monthlyPassiveIncome;
     return {
       label: "当前方案",
       currentAge: state.inputs.currentAge,
       retirementAge: state.inputs.retirementAge,
-      currentAssets: state.inputs.currentAssets,
+      currentAssets: startingAssets,
+      salaryGrowth,
       monthlySalary: state.inputs.monthlySalary,
       savingsRate,
       annualReturn: recommendedPath.annualReturn,
       swr: 0.04,
       targetMonthlyIncome,
     };
-  }, [state, recommendedPath, monthlySavings]);
+  }, [state, recommendedPath, monthlySavings, startingAssets, salaryGrowth, yearsToRetirement]);
 
   const investmentIncome = useMemo(() => {
     if (!state || !recommendedPath) return 0;
@@ -256,6 +268,14 @@ export default function Home() {
     if (!state) return null;
     return computeCashFlow(state.inputs.currentAge, state.inputs.monthlySalary, state.expenses);
   }, [state]);
+
+  const retirementPlan = useMemo(() => ({
+    assets: startingAssets,
+    monthlySavings,
+    annualReturn: recommendedPath?.annualReturn ?? 0,
+    salaryGrowth,
+    yearsToRetirement,
+  }), [startingAssets, monthlySavings, recommendedPath, salaryGrowth, yearsToRetirement]);
 
   const actionPlan = useMemo(() => {
     if (!state?.inputs || !recommendedPath) return null;
@@ -488,6 +508,7 @@ export default function Home() {
                       grossSalary={state.inputs.monthlySalary}
                       expenses={state.expenses}
                       recommendedMonthlySavings={monthlySavings}
+                      salaryGrowth={salaryGrowth}
                     />
                   )}
                   {activeTab === "cashflow" && state.inputs.monthlySalary === 0 && (
@@ -502,6 +523,9 @@ export default function Home() {
                       currentAssets={state.inputs.currentAssets}
                       existingDebtMonthly={state.expenses.installments}
                       availableMonthly={cashFlow.availableForSavings}
+                      monthlyRent={state.expenses.rent}
+                      salaryGrowth={salaryGrowth}
+                      plan={retirementPlan}
                     />
                   )}
 
@@ -510,6 +534,7 @@ export default function Home() {
                     <VehicleCalcPanel
                       takeHome={cashFlow.takeHome}
                       monthlyExpenses={cashFlow.totalExpenses}
+                      plan={retirementPlan}
                     />
                   )}
 
@@ -563,6 +588,7 @@ export default function Home() {
                         retirementAge={state.inputs.retirementAge}
                         monthlySalary={state.inputs.monthlySalary}
                         monthlySavingsTarget={monthlySavings}
+                        salaryGrowth={salaryGrowth}
                       />
                     ) : (
                       <EmptyState message="请填入月薪以生成 CPF 分析" />

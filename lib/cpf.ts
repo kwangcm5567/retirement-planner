@@ -1,10 +1,6 @@
-// Singapore CPF contribution calculator (2025 rates)
-// Covers employees aged ≤55; employer + employee split; OA/SA/MA allocation
-//
-// NOTE (2025): CPF Special Account (SA) has been closed for members under age 55
-// as of early 2025. Mandatory SA contributions now flow to MediSave/OA under the
-// new rules. Voluntary RSTU top-ups to SA are still allowed up to FRS.
-// projectCPFSA() models the voluntary top-up trajectory only.
+// Singapore CPF contribution calculator, by calendar year.
+// The Special Account closed in 2025 for members aged 55 and above; for them
+// the "sa" figures below go to the Retirement Account.
 
 export interface CPFRates {
   employee: number;  // fraction of wage
@@ -18,35 +14,59 @@ export interface CPFAllocation {
   ma: number;
 }
 
-// 2025 OW ceiling: $7,400/month; AW ceiling: $102,000 - OW paid in the year
-export const OW_CEILING_MONTHLY = 7400;
+export const OW_CEILING_MONTHLY = 8000;
 
-// Contribution rates by age (employee + employer as fraction of wage)
-const RATES_BY_AGE: { maxAge: number; rates: CPFRates }[] = [
-  { maxAge: 55,  rates: { employee: 0.20, employer: 0.17, total: 0.37 } },
-  { maxAge: 60,  rates: { employee: 0.13, employer: 0.15, total: 0.28 } },
-  { maxAge: 65,  rates: { employee: 0.075, employer: 0.09, total: 0.165 } },
-  { maxAge: 70,  rates: { employee: 0.05,  employer: 0.075, total: 0.125 } },
-  { maxAge: 999, rates: { employee: 0.05,  employer: 0.05,  total: 0.10 } },
+export const currentYear = () => new Date().getFullYear();
+
+const FRS_BY_YEAR: Record<number, number> = { 2026: 220_400, 2027: 228_200 };
+const BHS_BY_YEAR: Record<number, number> = { 2026: 79_000, 2027: 83_000 };
+const LAST_KNOWN_YEAR = 2027;
+const knownYear = (year: number) => Math.min(LAST_KNOWN_YEAR, Math.max(2026, year));
+
+export const getFRS = (year = currentYear()) => FRS_BY_YEAR[knownYear(year)];
+export const getERS = (year = currentYear()) => getFRS(year) * 2;
+export const getBHS = (year = currentYear()) => BHS_BY_YEAR[knownYear(year)];
+
+interface AgeBand { maxAge: number; rates: CPFRates; alloc: CPFAllocation }
+
+const FULL_RATE: CPFRates = { employee: 0.20, employer: 0.17, total: 0.37 };
+
+const UP_TO_55: AgeBand[] = [
+  { maxAge: 35, rates: FULL_RATE, alloc: { oa: 0.6217, sa: 0.1621, ma: 0.2162 } },
+  { maxAge: 45, rates: FULL_RATE, alloc: { oa: 0.5677, sa: 0.1891, ma: 0.2432 } },
+  { maxAge: 50, rates: FULL_RATE, alloc: { oa: 0.5136, sa: 0.2162, ma: 0.2702 } },
+  { maxAge: 55, rates: FULL_RATE, alloc: { oa: 0.4055, sa: 0.3108, ma: 0.2837 } },
 ];
 
-// OA/SA/MA allocation ratios by age (fraction of total contribution)
-const ALLOC_BY_AGE: { maxAge: number; alloc: CPFAllocation }[] = [
-  { maxAge: 35,  alloc: { oa: 0.6217, sa: 0.1621, ma: 0.2162 } },
-  { maxAge: 45,  alloc: { oa: 0.5677, sa: 0.1891, ma: 0.2432 } },
-  { maxAge: 50,  alloc: { oa: 0.5136, sa: 0.2162, ma: 0.2702 } },
-  { maxAge: 55,  alloc: { oa: 0.4055, sa: 0.3108, ma: 0.2837 } },
-  { maxAge: 60,  alloc: { oa: 0.3846, sa: 0.2308, ma: 0.3846 } },
-  { maxAge: 65,  alloc: { oa: 0.2121, sa: 0.1212, ma: 0.6667 } },
-  { maxAge: 999, alloc: { oa: 0.08,   sa: 0.08,   ma: 0.84   } },
+const ABOVE_65: AgeBand[] = [
+  { maxAge: 70,       rates: { employee: 0.075, employer: 0.09,  total: 0.165 }, alloc: { oa: 0.0607, sa: 0.3030, ma: 0.6363 } },
+  { maxAge: Infinity, rates: { employee: 0.05,  employer: 0.075, total: 0.125 }, alloc: { oa: 0.08,   sa: 0.08,   ma: 0.84   } },
 ];
 
-export function getCPFRates(age: number): CPFRates {
-  return (RATES_BY_AGE.find((r) => age <= r.maxAge) ?? RATES_BY_AGE[RATES_BY_AGE.length - 1]).rates;
+const BANDS_2026: AgeBand[] = [
+  ...UP_TO_55,
+  { maxAge: 60, rates: { employee: 0.18,  employer: 0.16,  total: 0.34 }, alloc: { oa: 0.3530, sa: 0.3382, ma: 0.3088 } },
+  { maxAge: 65, rates: { employee: 0.125, employer: 0.125, total: 0.25 }, alloc: { oa: 0.14,   sa: 0.44,   ma: 0.42   } },
+  ...ABOVE_65,
+];
+
+const BANDS_2027: AgeBand[] = [
+  ...UP_TO_55,
+  { maxAge: 60, rates: { employee: 0.19, employer: 0.165, total: 0.355 }, alloc: { oa: 0.3382, sa: 0.3661, ma: 0.2957 } },
+  { maxAge: 65, rates: { employee: 0.13, employer: 0.13,  total: 0.26 },  alloc: { oa: 0.1347, sa: 0.4615, ma: 0.4038 } },
+  ...ABOVE_65,
+];
+
+function getBand(age: number, year: number): AgeBand {
+  return (year >= 2027 ? BANDS_2027 : BANDS_2026).find((b) => age <= b.maxAge)!;
 }
 
-export function getCPFAllocation(age: number): CPFAllocation {
-  return (ALLOC_BY_AGE.find((r) => age <= r.maxAge) ?? ALLOC_BY_AGE[ALLOC_BY_AGE.length - 1]).alloc;
+export function getCPFRates(age: number, year = currentYear()): CPFRates {
+  return getBand(age, year).rates;
+}
+
+export function getCPFAllocation(age: number, year = currentYear()): CPFAllocation {
+  return getBand(age, year).alloc;
 }
 
 export interface CPFMonthlyBreakdown {
@@ -70,10 +90,10 @@ export interface CPFMonthlyBreakdown {
 
 export function calculateCPFMonthly(
   age: number,
-  grossMonthlySalary: number
+  grossMonthlySalary: number,
+  year = currentYear()
 ): CPFMonthlyBreakdown {
-  const rates = getCPFRates(age);
-  const alloc = getCPFAllocation(age);
+  const { rates, alloc } = getBand(age, year);
 
   const cappedWage = Math.min(grossMonthlySalary, OW_CEILING_MONTHLY);
 
@@ -109,10 +129,12 @@ export function projectCPFSA(
   age: number,
   retirementAge: number,
   monthlySalary: number,
-  monthlyVoluntaryTopup = 0
+  monthlyVoluntaryTopup = 0,
+  salaryGrowth = 0
 ): { year: number; age: number; balance: number }[] {
   const SA_INTEREST = 0.04;
-  const FRS_2025 = 213000;
+  const year = currentYear();
+  const frs = getFRS(year);
 
   const points: { year: number; age: number; balance: number }[] = [];
   let balance = currentSA;
@@ -120,12 +142,14 @@ export function projectCPFSA(
   for (let y = 0; y <= retirementAge - age; y++) {
     points.push({ year: y, age: age + y, balance: Math.round(balance) });
 
-    const { toSA } = calculateCPFMonthly(age + y, monthlySalary);
+    const { toSA } = calculateCPFMonthly(
+      age + y, monthlySalary * Math.pow(1 + salaryGrowth, y), year + y
+    );
     const annualSA = toSA * 12;
-    const annualTopup = Math.min(monthlyVoluntaryTopup * 12, Math.max(0, FRS_2025 - balance));
+    const annualTopup = Math.min(monthlyVoluntaryTopup * 12, Math.max(0, frs - balance));
 
     balance = balance * (1 + SA_INTEREST) + annualSA + annualTopup;
-    balance = Math.min(balance, FRS_2025 * 1.5); // rough ERS cap
+    balance = Math.min(balance, getERS(year)); // rough cap
   }
 
   return points;

@@ -142,7 +142,7 @@ function SWRSection({ scenarios, recommendedPathKey }: { scenarios: SWRScenario[
       </div>
 
       <div>
-        <p className="text-xs text-slate-500 mb-2">各路径每月需存入</p>
+        <p className="text-xs text-slate-500 mb-2">各路径每月需存入（第一年）</p>
         <div className="flex flex-col gap-2">
           {active.paths.map((p) => (
             <div key={p.key}
