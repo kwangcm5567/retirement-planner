@@ -6,6 +6,13 @@ export interface MonthlyExpenses {
   living: number;      // food, transport, utilities, subscriptions
 }
 
+export const DEFAULT_LIVING_COST = 1500;
+
+/** What must be paid before anything can be saved. Blank living costs get a minimum. */
+export function committedExpenses(e: MonthlyExpenses): number {
+  return e.rent + e.installments + (e.living || DEFAULT_LIVING_COST);
+}
+
 export interface CashFlowResult {
   gross: number;
   cpfEmployee: number;

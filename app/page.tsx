@@ -34,7 +34,7 @@ import CashFlowPanel from "@/components/CashFlowPanel";
 import PropertyCalcPanel from "@/components/PropertyCalcPanel";
 import VehicleCalcPanel from "@/components/VehicleCalcPanel";
 import ProgressPanel from "@/components/ProgressPanel";
-import { computeCashFlow, type MonthlyExpenses } from "@/lib/cashFlow";
+import { committedExpenses, computeCashFlow, type MonthlyExpenses } from "@/lib/cashFlow";
 import type { PathKey } from "@/lib/retirement";
 
 type Tab =
@@ -106,13 +106,14 @@ export default function Home() {
 
   function handleSubmit(submission: FormSubmission) {
     setCalcError(null);
-    const { inputs, mode, expenses } = submission;
+    const { mode, expenses } = submission;
+    const inputs = { ...submission.inputs, monthlyExpenses: committedExpenses(expenses) };
     try {
       if (mode === "maximize") {
         const achievableResult = calculateAchievable(
           inputs.currentAge, inputs.retirementAge,
           inputs.currentAssets, inputs.monthlySalary, inputs.portfolio,
-          inputs.propertyValue, inputs.propertyLoan, inputs.salaryGrowth
+          inputs.propertyValue, inputs.propertyLoan, inputs.salaryGrowth, inputs.monthlyExpenses
         );
         setState({ mode, inputs, targetResult: null, achievableResult, expenses });
       } else {
@@ -433,6 +434,7 @@ export default function Home() {
                         <AchievableResult
                           result={state.achievableResult}
                           monthlySalary={state.inputs.monthlySalary}
+                          livingAssumed={!state.expenses.living}
                           currentAge={state.inputs.currentAge}
                           retirementAge={state.inputs.retirementAge}
                           currentAssets={state.inputs.currentAssets}

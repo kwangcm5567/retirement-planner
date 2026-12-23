@@ -9,7 +9,7 @@ const riskColor: Record<string, string> = {
   极高: "text-red-400",
 };
 
-function SalaryBadge({ path }: { path: PathResult }) {
+function SalaryBadge({ path, expenses }: { path: PathResult; expenses: number }) {
   const sb = path.salaryBreakdown;
   if (!sb) return null;
   const meta = getSalaryMeta(sb.verdict);
@@ -36,10 +36,10 @@ function SalaryBadge({ path }: { path: PathResult }) {
       {sb.verdict !== "impossible" ? (
         <p className="text-xs text-slate-400">
           税后到手 <span className="text-white font-medium">{fmt(sb.takeHome)}</span>，存完后每月剩{" "}
-          <span className="text-white font-medium">{fmt(Math.max(sb.monthlyLeftover, 0))}</span> 可用于生活支出
+          <span className="text-white font-medium">{fmt(Math.max(sb.monthlyLeftover, 0))}</span> （其中支出 {fmt(expenses)}）
         </p>
       ) : (
-        <p className="text-xs text-slate-400">扣 CPF 后到手 {fmt(sb.takeHome)}，仍不足以覆盖所需储蓄，需提升收入或降低目标</p>
+        <p className="text-xs text-slate-400">扣 CPF 后到手 {fmt(sb.takeHome)}，付完每月支出 {fmt(expenses)} 后不够存这个数目</p>
       )}
     </div>
   );
@@ -48,8 +48,10 @@ function SalaryBadge({ path }: { path: PathResult }) {
 function PathCard({
   path,
   isRecommended,
+  expenses,
 }: {
   path: PathResult;
+  expenses: number;
   isRecommended: boolean;
 }) {
   const alreadyReached = path.monthlySavingsNeeded === 0;
@@ -104,7 +106,7 @@ function PathCard({
           </div>
 
           {/* Salary feasibility */}
-          <SalaryBadge path={path} />
+          <SalaryBadge path={path} expenses={expenses} />
 
           {/* Required annual income */}
           <div>
@@ -126,7 +128,7 @@ function PathCard({
       )}
 
       {!path.feasible && (
-        <p className="text-xs text-red-400">CPF 后到手工资无法覆盖所需储蓄额，建议提高收入或延长退休年龄</p>
+        <p className="text-xs text-red-400">扣掉 CPF 和每月支出后存不起这个数目，建议减少支出、提高收入或延后退休</p>
       )}
     </div>
   );
@@ -188,7 +190,7 @@ export default function ResultSummary({
         <div className="flex items-center gap-3 mb-2">
           <h2 className="text-lg font-semibold text-white">四条路径对比</h2>
           {result.recommendedPathKey && (
-            <span className="text-xs text-slate-500">蓝色高亮为基于你月薪的推荐路径</span>
+            <span className="text-xs text-slate-500">蓝色高亮是扣掉支出后存得起、风险最低的路径</span>
           )}
         </div>
         <div className="rounded-xl bg-slate-800/50 border border-slate-700 px-4 py-3 text-xs text-slate-400 mb-4 leading-relaxed">
@@ -206,6 +208,7 @@ export default function ResultSummary({
             <PathCard
               key={path.key}
               path={path}
+              expenses={inputs.monthlyExpenses ?? 0}
               isRecommended={path.key === result.recommendedPathKey}
             />
           ))}

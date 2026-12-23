@@ -160,6 +160,36 @@ describe("calculateAchievable()", () => {
   });
 });
 
+describe("expenses limit the plan", () => {
+  const none = { stocks: 0, options: 0, funds: 0, cash: 0 };
+  const plan = (expenses: number) => calculateAchievable(30, 55, 50000, 8000, none, 0, 0, 0, expenses);
+
+  it("recommends only what is left after expenses, on the moderate path", () => {
+    const { sweet, scenarios } = plan(4000); // take-home 6400 -> 2400 left -> 37.5%
+    expect(sweet.savingsRate).toBe(0.3);
+    expect(sweet.path.key).toBe("moderate");
+    expect(scenarios.filter((s) => s.affordable).length).toBe(3);
+  });
+  it("tight budgets get their own row", () => {
+    const { sweet, scenarios } = plan(6000); // 400 left -> 6.25%
+    expect(sweet.savingsRate).toBe(0.06);
+    expect(sweet.monthlySavings).toBeLessThanOrEqual(400);
+    expect(scenarios.length).toBe(7);
+  });
+  it("overspending saves nothing", () => {
+    const r = plan(7000);
+    expect(r.sweet.monthlySavings).toBe(0);
+    expect(r.availableForSavings).toBe(-600);
+  });
+  it("target mode treats expenses as spent and picks the least risky feasible path", () => {
+    const loose = calculate(BASE_INPUTS);
+    const tight = calculate({ ...BASE_INPUTS, monthlyExpenses: 5000 });
+    expect(tight.paths.filter((p) => p.feasible).length).toBeLessThan(loose.paths.filter((p) => p.feasible).length);
+    tight.paths.filter((p) => p.feasible).forEach((p) => expect(p.monthlySavingsNeeded).toBeLessThanOrEqual(1400));
+    expect(tight.recommendedPathKey).toBe(tight.paths.find((p) => p.feasible)?.key);
+  });
+});
+
 describe("fmt()", () => {
   it("formats millions with 2dp", () => {
     expect(fmt(1_500_000)).toBe("$1.50M");

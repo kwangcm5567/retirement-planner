@@ -7,10 +7,7 @@ import {
 } from "recharts";
 import type { AchievableResult, AchievablePath } from "@/lib/retirement";
 import { PATHS, fmt } from "@/lib/retirement";
-
-const SAVINGS_LABELS: Record<number, string> = {
-  0.1: "10%", 0.2: "20%", 0.3: "30%", 0.4: "40%", 0.5: "50%", 0.6: "60%",
-};
+import { DEFAULT_LIVING_COST } from "@/lib/cashFlow";
 
 const riskColor: Record<string, string> = {
   低: "text-blue-400", 中: "text-green-400", 高: "text-yellow-400", 极高: "text-red-400",
@@ -35,7 +32,7 @@ function Cell({
       style={isSweet ? { borderColor: path.color, backgroundColor: `${path.color}18` } : {}}
     >
       {isSweet && (
-        <div className="text-[9px] font-bold mb-1" style={{ color: path.color }}>★ 最优</div>
+        <div className="text-[9px] font-bold mb-1" style={{ color: path.color }}>★ 推荐</div>
       )}
       <p className="text-xs md:text-base font-bold text-white leading-none">{fmt(path.monthlyPassiveIncome)}</p>
       <p className="text-[10px] text-slate-500 mt-0.5">/月</p>
@@ -87,23 +84,24 @@ function ScenarioChart({
 interface Props {
   result: AchievableResult;
   monthlySalary: number;
+  livingAssumed: boolean;
   currentAge: number;
   retirementAge: number;
   currentAssets: number;
 }
 
 export default function AchievableResult({
-  result, monthlySalary, currentAge, retirementAge,
+  result, monthlySalary, livingAssumed, currentAge, retirementAge,
 }: Props) {
-  const [selected, setSelected] = useState<{ savingsRate: number; pathKey: string }>({
-    savingsRate: result.sweet.savingsRate,
-    pathKey: result.sweet.path.key,
-  });
-
+  const { sweet } = result;
+  const [picked, setPicked] = useState<{ savingsRate: number; pathKey: string } | null>(null);
+  const pickedScenario = result.scenarios.find((s) => s.savingsRate === picked?.savingsRate);
+  const selected = picked && pickedScenario
+    ? picked
+    : { savingsRate: sweet.savingsRate, pathKey: sweet.path.key as string };
   const selectedScenario = result.scenarios.find((s) => s.savingsRate === selected.savingsRate)!;
   const selectedPath = selectedScenario.paths.find((p) => p.key === selected.pathKey)!;
 
-  const { sweet } = result;
   // CPF employee deduction = gross salary - take-home
   const cpfDeduction = Math.max(0, monthlySalary - sweet.takeHome);
 
@@ -119,7 +117,7 @@ export default function AchievableResult({
           <div>
             <p className="text-xs font-semibold uppercase tracking-widest mb-1"
               style={{ color: sweet.path.color }}>
-              ✦ 最优退休方案
+              ✦ 按你的支出，推荐方案
             </p>
             <div className="flex items-baseline gap-3 flex-wrap">
               <span className="text-4xl font-bold text-white">
@@ -141,9 +139,22 @@ export default function AchievableResult({
         <div className="mt-4 rounded-xl bg-slate-900/60 px-4 py-3 text-xs text-slate-300 leading-relaxed">
           {sweet.rationale}
         </div>
+        {monthlySalary > 0 && result.availableForSavings <= 0 && (
+          <div className="mt-3 rounded-xl border border-red-800 bg-red-900/20 px-4 py-3 text-xs text-red-300">
+            <span className="font-bold text-red-200">目前没有钱可以存：</span>
+            每月支出 {fmt(result.monthlyExpenses)}，到手 {fmt(sweet.takeHome)}
+            {result.availableForSavings < 0 && `，每月超支 ${fmt(-result.availableForSavings)}`}。
+            上面的数字只算现有资产的增长，没有扣掉超支的部分，实际会更少。需要先减少支出或增加收入。
+          </div>
+        )}
+        {livingAssumed && (
+          <p className="mt-2 text-[11px] text-slate-500">
+            你没有填日常生活开销，暂时按 {fmt(DEFAULT_LIVING_COST)}/月估算。
+          </p>
+        )}
 
-        {/* CPF-aware salary breakdown — 手机 2 列，宽屏 4 列 */}
-        <div className="mt-3 grid grid-cols-2 md:grid-cols-4 gap-2">
+        {/* CPF-aware salary breakdown — 手机 2 列，宽屏 5 列 */}
+        <div className="mt-3 grid grid-cols-2 md:grid-cols-5 gap-2">
           <div className="rounded-lg bg-slate-900/60 px-3 py-2 text-center">
             <p className="text-[10px] text-slate-500 mb-0.5">税前月薪</p>
             <p className="text-sm font-bold text-white">{fmt(monthlySalary)}</p>
@@ -153,14 +164,18 @@ export default function AchievableResult({
             <p className="text-sm font-bold text-red-400">-{fmt(cpfDeduction)}</p>
           </div>
           <div className="rounded-lg bg-slate-900/60 px-3 py-2 text-center">
+            <p className="text-[10px] text-slate-500 mb-0.5">每月支出</p>
+            <p className="text-sm font-bold text-red-400">-{fmt(result.monthlyExpenses)}</p>
+          </div>
+          <div className="rounded-lg bg-slate-900/60 px-3 py-2 text-center">
             <p className="text-[10px] text-slate-500 mb-0.5">每月存入（税后{Math.round(sweet.savingsRate * 100)}%）</p>
             <p className="text-sm font-bold" style={{ color: sweet.path.color }}>
               {fmt(sweet.monthlySavings)}
             </p>
           </div>
-          <div className="rounded-lg bg-slate-900/60 px-3 py-2 text-center">
-            <p className="text-[10px] text-slate-500 mb-0.5">生活费剩余</p>
-            <p className="text-sm font-bold text-white">{fmt(sweet.monthlyLeftover)}</p>
+          <div className="rounded-lg bg-slate-900/60 px-3 py-2 text-center col-span-2 md:col-span-1">
+            <p className="text-[10px] text-slate-500 mb-0.5">还剩缓冲</p>
+            <p className="text-sm font-bold text-white">{fmt(Math.max(0, sweet.monthlyLeftover - result.monthlyExpenses))}</p>
           </div>
         </div>
       </div>
@@ -177,7 +192,7 @@ export default function AchievableResult({
           <p className="text-xs text-slate-600">税后储蓄率 × 投资路径</p>
         </div>
         <div className="rounded-xl bg-slate-800/50 px-3 py-2 text-xs text-slate-500 mb-4 leading-relaxed">
-          <span className="text-slate-300">如何读这张表：</span>横轴是投资路径（越右越激进），纵轴是<span className="text-yellow-300">税后到手储蓄率</span>（扣除 CPF 员工部分后的比例，越下存越多）。格子里的数字是退休后每月被动收入。<span className="text-yellow-300">★ 最优</span>是系统推荐的收益/压力最优解。标注「生活紧」的行说明存完后生活费不足 $1,500。
+          <span className="text-slate-300">如何读这张表：</span>横轴是投资路径（越右越激进），纵轴是<span className="text-yellow-300">税后到手储蓄率</span>（扣除 CPF 员工部分后的比例，越下存越多）。格子里的数字是退休后每月被动收入。<span className="text-yellow-300">★ 推荐</span>是扣掉你的支出后存得起的最高一档，配「稳健」路径（每年 9%）。灰色的行标注「存不起」，代表超过你每月能存的 {fmt(Math.max(0, result.availableForSavings))}。
         </div>
 
         {/* Header row */}
@@ -197,12 +212,12 @@ export default function AchievableResult({
           {result.scenarios.map((scenario) => (
             <Fragment key={scenario.savingsRate}>
               <div className="flex flex-col items-center justify-center">
-                <p className="text-xs font-bold text-white">{SAVINGS_LABELS[scenario.savingsRate]}</p>
+                <p className="text-xs font-bold text-white">{Math.round(scenario.savingsRate * 100)}%</p>
                 <p className="text-[10px] text-slate-600">
                   存{fmt(scenario.monthlySavings)}
                 </p>
-                {scenario.monthlyLeftover < 2000 && (
-                  <p className="text-[10px] text-red-400">生活紧</p>
+                {!scenario.affordable && (
+                  <p className="text-[10px] text-red-400">存不起</p>
                 )}
               </div>
               {PATHS.map((pathDef) => {
@@ -216,13 +231,13 @@ export default function AchievableResult({
                 return (
                   <div
                     key={`${scenario.savingsRate}-${pathDef.key}`}
-                    className={isSelected && !isSweet ? "ring-1 ring-slate-500 rounded-xl" : ""}
+                    className={`${isSelected && !isSweet ? "ring-1 ring-slate-500 rounded-xl" : ""} ${scenario.affordable ? "" : "opacity-35"}`}
                   >
                     <Cell
                       path={path}
                       isSweet={isSweet}
                       onClick={() =>
-                        setSelected({ savingsRate: scenario.savingsRate, pathKey: path.key })
+                        setPicked({ savingsRate: scenario.savingsRate, pathKey: path.key })
                       }
                     />
                   </div>
@@ -267,14 +282,16 @@ export default function AchievableResult({
           currentAge={currentAge}
         />
         <p className="text-xs text-slate-600 mt-2">
-          扣 CPF 后到手 {fmt(selectedScenario.takeHome)} · 生活费剩余 {fmt(selectedScenario.monthlyLeftover)}/月 ·
+          扣 CPF 后到手 {fmt(selectedScenario.takeHome)} · {selectedScenario.affordable
+            ? `付完支出后还剩 ${fmt(Math.max(0, selectedScenario.monthlyLeftover - result.monthlyExpenses))}/月`
+            : `比你能存的多 ${fmt(selectedScenario.monthlySavings - Math.max(0, result.availableForSavings))}/月，存不起`} ·
           年化收益率 {(selectedPath.annualReturn * 100).toFixed(0)}%
         </p>
       </div>
 
       {/* ── Guidance when sweet spot feels unaffordable ── */}
       <div className="rounded-2xl border border-slate-700 bg-slate-900 p-5">
-        <p className="text-sm font-semibold text-white mb-3">如果最优方案的储蓄压力太大……</p>
+        <p className="text-sm font-semibold text-white mb-3">如果推荐方案的储蓄压力太大……</p>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs text-slate-400">
           <div className="rounded-xl bg-slate-800 px-3 py-3">
             <p className="text-slate-200 font-medium mb-1">① 延长退休年龄</p>
@@ -283,8 +300,8 @@ export default function AchievableResult({
           </div>
           <div className="rounded-xl bg-slate-800 px-3 py-3">
             <p className="text-slate-200 font-medium mb-1">② 从低储蓄率起步</p>
-            <p>先从税后 20% 开始，形成习惯后每年提升 5%。比一开始强迫自己存 50% 更容易坚持。</p>
-            <p className="mt-2 text-slate-500">→ 点击矩阵里储蓄率 20% 那一行查看结果</p>
+            <p>先从比推荐低一档开始，形成习惯后再慢慢提高，更容易坚持。</p>
+            <p className="mt-2 text-slate-500">→ 点击矩阵里较低的储蓄率查看结果</p>
           </div>
           <div className="rounded-xl bg-slate-800 px-3 py-3">
             <p className="text-slate-200 font-medium mb-1">③ 降低收入目标</p>

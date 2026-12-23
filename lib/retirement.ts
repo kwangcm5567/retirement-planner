@@ -1,5 +1,6 @@
 import { calculateCPFMonthly } from "./cpf";
 import { inflationAdjustedIncome } from "./inflation";
+import { DEFAULT_LIVING_COST } from "./cashFlow";
 import { futureValue } from "./growth";
 
 export const PATHS = [
@@ -71,6 +72,7 @@ export interface RetirementInputs {
   propertyLoan?: number;       // outstanding mortgage balance (optional)
   isForeigner?: boolean;       // affects SRS contribution limit
   salaryGrowth?: number;       // yearly raise, e.g. 0.03; savings grow with it
+  monthlyExpenses?: number;    // committed spending that comes out before savings
 }
 
 // ─── Salary analysis ──────────────────────────────────────────────────────────
@@ -111,7 +113,8 @@ export function getSalaryMeta(v: SalaryVerdict) {
 function calcSalaryBreakdown(
   monthlySavingsNeeded: number,
   monthlySalary: number,
-  age: number
+  age: number,
+  monthlyExpenses: number
 ): SalaryBreakdown | undefined {
   if (monthlySalary <= 0) return undefined;
   const { takeHome } = calculateCPFMonthly(age, monthlySalary);
@@ -122,7 +125,7 @@ function calcSalaryBreakdown(
   const savingsRate = monthlySavingsNeeded / takeHome;
   const monthlyLeftover = takeHome - monthlySavingsNeeded;
   let verdict: SalaryVerdict;
-  if (savingsRate > 1) verdict = "impossible";
+  if (monthlySavingsNeeded > takeHome - monthlyExpenses) verdict = "impossible";
   else if (savingsRate > 0.8) verdict = "extreme";
   else if (savingsRate > 0.6) verdict = "very_hard";
   else if (savingsRate > 0.4) verdict = "hard";
@@ -281,6 +284,7 @@ export function calculate(inputs: RetirementInputs): RetirementResult {
     propertyValue,
     propertyLoan,
     salaryGrowth = 0,
+    monthlyExpenses = 0,
   } = inputs;
 
   // Factor in property net equity as part of starting asset base
@@ -331,7 +335,7 @@ export function calculate(inputs: RetirementInputs): RetirementResult {
     // Compute salary breakdown against take-home (after CPF), not gross
     const salaryBreakdown =
       monthlySalary > 0
-        ? calcSalaryBreakdown(monthlySavingsNeeded, monthlySalary, currentAge)
+        ? calcSalaryBreakdown(monthlySavingsNeeded, monthlySalary, currentAge, monthlyExpenses)
         : undefined;
 
     // Feasible: savings amount is non-negative and (if salary provided) doesn't exceed take-home
@@ -360,23 +364,8 @@ export function calculate(inputs: RetirementInputs): RetirementResult {
     };
   });
 
-  // Pick recommended path: most feasible given salary (prefer manageable/easy)
-  if (monthlySalary > 0) {
-    const good = paths.filter(
-      (p) =>
-        p.salaryBreakdown &&
-        ["easy", "manageable", "hard"].includes(p.salaryBreakdown.verdict)
-    );
-    if (good.length > 0) {
-      // prefer the one closest to 40% take-home savings rate
-      good.sort(
-        (a, b) =>
-          Math.abs((a.salaryBreakdown!.savingsRate) - 0.4) -
-          Math.abs((b.salaryBreakdown!.savingsRate) - 0.4)
-      );
-      recommendedPathKey = good[0].key;
-    }
-  }
+  // PATHS runs from lowest to highest risk: take the least risky one that fits the budget
+  if (monthlySalary > 0) recommendedPathKey = paths.find((p) => p.feasible)?.key;
 
   return {
     targetNestEgg,
@@ -389,6 +378,8 @@ export function calculate(inputs: RetirementInputs): RetirementResult {
 }
 
 // ─── Achievable mode: given salary → find max passive income ─────────────────
+
+const DEFAULT_PATH_KEY: PathKey = "moderate";
 
 export const SAVINGS_RATES = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6] as const;
 
@@ -408,10 +399,13 @@ export interface AchievableScenario {
   monthlySavings: number;   // absolute monthly savings amount
   monthlyLeftover: number;  // take-home - monthlySavings (actual life expenses budget)
   takeHome: number;         // gross salary minus employee CPF contribution
+  affordable: boolean;      // savings fit in what is left after committed expenses
   paths: AchievablePath[];
 }
 
 export interface AchievableResult {
+  monthlyExpenses: number;
+  availableForSavings: number; // negative = spending exceeds take-home
   yearsToRetirement: number;
   scenarios: AchievableScenario[];
   sweet: {
@@ -432,7 +426,8 @@ export function calculateAchievable(
   portfolio: Portfolio,
   propertyValue?: number,
   propertyLoan?: number,
-  salaryGrowth = 0
+  salaryGrowth = 0,
+  monthlyExpenses = DEFAULT_LIVING_COST
 ): AchievableResult {
   const years = Math.max(retirementAge - currentAge, 0);
   const months = years * 12;
@@ -444,7 +439,14 @@ export function calculateAchievable(
   // CPF take-home: savings come from spendable income, not gross salary
   const { takeHome } = calculateCPFMonthly(currentAge, monthlySalary);
 
-  const scenarios: AchievableScenario[] = SAVINGS_RATES.map((rate) => {
+  const availableForSavings = takeHome - monthlyExpenses;
+  const maxRate = takeHome > 0 ? Math.max(0, availableForSavings / takeHome) : 0;
+  // Budgets too tight for the lowest standard rate get a row of their own
+  const rates: number[] = maxRate < SAVINGS_RATES[0]
+    ? [Math.floor(maxRate * 100) / 100, ...SAVINGS_RATES]
+    : [...SAVINGS_RATES];
+
+  const scenarios: AchievableScenario[] = rates.map((rate) => {
     // Apply savings rate to take-home, not gross salary
     const monthlySavings = Math.round(takeHome * rate);
     const monthlyLeftover = takeHome - monthlySavings;
@@ -479,29 +481,20 @@ export function calculateAchievable(
       };
     });
 
-    return { savingsRate: rate, monthlySavings, monthlyLeftover, takeHome, paths };
+    return {
+      savingsRate: rate, monthlySavings, monthlyLeftover, takeHome, paths,
+      affordable: rate <= maxRate,
+    };
   });
 
-  // Sweet spot: leave enough take-home to live on ($1,500 minimum), avoid veryAggressive unless necessary
-  let bestScenario = scenarios[2]; // default 30%
-  let bestPath = bestScenario.paths[2]; // default aggressive
-  let bestIncome = 0;
+  const bestScenario = scenarios.filter((x) => x.affordable).at(-1) ?? scenarios[0];
+  const bestPath = bestScenario.paths.find((p) => p.key === DEFAULT_PATH_KEY)!;
 
-  for (const scenario of scenarios) {
-    if (scenario.monthlyLeftover < 1500) continue;
-    for (const path of scenario.paths) {
-      const preferenceBonus = path.key === "veryAggressive" ? 0.7 : 1.0;
-      if (path.monthlyPassiveIncome * preferenceBonus > bestIncome) {
-        bestIncome = path.monthlyPassiveIncome * preferenceBonus;
-        bestScenario = scenario;
-        bestPath = path;
-      }
-    }
-  }
-
-  const rationale = buildRationale(bestScenario, bestPath, monthlySalary, takeHome, years);
+  const rationale = buildRationale(bestScenario, bestPath, monthlySalary, takeHome, monthlyExpenses, years);
 
   return {
+    monthlyExpenses,
+    availableForSavings,
     yearsToRetirement: years,
     scenarios,
     sweet: {
@@ -520,14 +513,15 @@ function buildRationale(
   path: AchievablePath,
   grossSalary: number,
   takeHome: number,
+  monthlyExpenses: number,
   years: number
 ): string {
   const savePct = Math.round(scenario.savingsRate * 100);
   const cpfDeduction = grossSalary - takeHome;
   return (
-    `税前月薪 ${fmt(grossSalary)}，扣 CPF 员工部分 ${fmt(cpfDeduction)} 后到手 ${fmt(takeHome)}，` +
+    `税前月薪 ${fmt(grossSalary)}，扣 CPF 员工部分 ${fmt(cpfDeduction)} 后到手 ${fmt(takeHome)}，每月支出 ${fmt(monthlyExpenses)}，` +
     `每月存入 ${fmt(scenario.monthlySavings)}（到手工资的 ${savePct}%），` +
-    `生活费 ${fmt(scenario.monthlyLeftover)}，` +
+    `付完支出后还剩 ${fmt(Math.max(0, scenario.monthlyLeftover - monthlyExpenses))} 作缓冲，` +
     `以「${path.label}」路径（${(path.annualReturn * 100).toFixed(0)}% 年化）` +
     `坚持 ${years} 年，` +
     `退休时资产 ${fmt(path.finalAssets)}，` +

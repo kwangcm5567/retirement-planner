@@ -286,7 +286,7 @@ export default function RetirementForm({ onSubmit }: Props) {
       {mode === "maximize" ? (
         <div className="rounded-xl bg-blue-900/20 border border-blue-800 px-4 py-3 text-xs text-blue-300 leading-relaxed">
           <p className="font-semibold text-blue-200 mb-1">适合刚开始规划、还没有具体目标的人</p>
-          系统会穷举所有储蓄率（10%→60%）× 四条投资路径的组合，找出在你<span className="font-semibold text-blue-200">生活费不低于 $1,500/月</span>的前提下，退休时能得到的最高月被动收入，并给出具体操作步骤。
+          系统先从到手工资扣掉你填的<span className="font-semibold text-blue-200">住房、分期和日常开销</span>，再算你存得起多少、退休时每月能有多少被动收入。默认按稳健路径（每年 9%）推荐，其他路径可以在表格里比较。
         </div>
       ) : (
         <>
