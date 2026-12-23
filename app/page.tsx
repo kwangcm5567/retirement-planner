@@ -88,6 +88,7 @@ export default function Home() {
   const [savedScenarios, setSavedScenarios] = useState<{ name: string; state: AppState }[]>([]);
   const [scenarioName, setScenarioName] = useState("");
   const printRef = useRef<HTMLDivElement>(null);
+  const resultsRef = useRef<HTMLDivElement>(null);
 
   function saveScenario() {
     if (!state || !scenarioName.trim()) return;
@@ -123,6 +124,7 @@ export default function Home() {
     } catch (e) {
       setCalcError(e instanceof Error ? e.message : String(e));
     }
+    requestAnimationFrame(() => resultsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
   }
 
   // ── Derived values ──────────────────────────────────────────────────────────
@@ -372,7 +374,7 @@ export default function Home() {
           </div>
 
           {/* Results */}
-          <div className="flex flex-col gap-4">
+          <div ref={resultsRef} className="flex flex-col gap-4 scroll-mt-4">
             {state && recommendedPath ? (
               <>
                 {/* Quick stats */}
